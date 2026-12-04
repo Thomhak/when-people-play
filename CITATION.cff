@@ -1,0 +1,44 @@
+cff-version: 1.2.0
+message: "If you use this code or these results, please cite the article."
+title: "What gives way to play? Video games displace other screens more than sleep or exercise with no cost to wellbeing: code and materials"
+type: software
+license: MIT
+repository-code: "https://github.com/Thomhak/when-people-play"
+authors:
+  - family-names: Hakman
+    given-names: Thomas
+    orcid: "https://orcid.org/0009-0009-8292-2482"
+    affiliation: "Oxford Internet Institute, University of Oxford"
+  - family-names: Földes
+    given-names: Tamás Andrei
+    orcid: "https://orcid.org/0000-0002-0623-9149"
+    affiliation: "Oxford Internet Institute, University of Oxford"
+  - family-names: Vuorre
+    given-names: Matti
+    orcid: "https://orcid.org/0000-0001-5052-066X"
+    affiliation: "Tilburg University"
+  - family-names: Przybylski
+    given-names: Andrew K.
+    orcid: "https://orcid.org/0000-0001-5547-2185"
+    affiliation: "Oxford Internet Institute, University of Oxford"
+keywords:
+  - video games
+  - wellbeing
+  - time use
+  - displacement
+  - compositional data analysis
+  - diary study
+preferred-citation:
+  type: article
+  title: "What gives way to play? Video games displace other screens more than sleep or exercise with no cost to wellbeing"
+  authors:
+    - family-names: Hakman
+      given-names: Thomas
+    - family-names: Földes
+      given-names: Tamás Andrei
+    - family-names: Vuorre
+      given-names: Matti
+    - family-names: Przybylski
+      given-names: Andrew K.
+  year: 2026
+  status: in-preparation

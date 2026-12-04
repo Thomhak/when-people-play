@@ -1,0 +1,14 @@
+a6c5fd7958892ef6ba76b3b443d1a37f  models/added_terms_affect.rds
+7bfc1b5e604264aca3291d10cd77cb86  models/added_terms_lifesat.rds
+fc2e60b8d19c88bc2b6ee65647b3e9e1  models/wellbeing_affect_near24.rds
+e85f604d7d18812cabd27a2bf5f4ae17  models/wellbeing_affect_stress.rds
+544248cf84745d255b7c3377b0896f26  models/wellbeing_affect.rds
+10601522cf7786aa8c932d7ba542e5ee  models/wellbeing_lifesat_near24.rds
+e3a34b8b1a067b0e14d737204c0b68b9  models/wellbeing_lifesat_stress.rds
+1aa37e905c35d3e995cfbcd1e8168179  models/wellbeing_lifesat.rds
+af32fa49348aea08d86a75dd209fd529  models/zeros_affect_c1.rds
+9323d099d6004d36eeacade1bce027f5  models/zeros_affect_c30.rds
+40186bb4dfc0d42663d2e6319a143ff0  models/zeros_affect_c6p5.rds
+a6f7a1091deddb5d086ca9e1f687a11e  models/zeros_lifesat_c1.rds
+bbdd4b6005c305dae49375b513c754b1  models/zeros_lifesat_c30.rds
+0cebcb08915e1f93216fd2a4ba09c743  models/zeros_lifesat_c6p5.rds

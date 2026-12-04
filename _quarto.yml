@@ -1,0 +1,5 @@
+project:
+  title: "When people play"
+  output-dir: docs
+  render:
+    - index.qmd

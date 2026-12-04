@@ -1,0 +1,1709 @@
+---
+title: "What gives way to play? Video games displace other screens more than sleep or exercise with no cost to wellbeing"
+running-head: "What gives way to play"
+author:
+  - name: Thomas Hakman
+    email: thomas.hakman@oii.ox.ac.uk
+    orcid: 0009-0009-8292-2482
+    corresponding: true
+    affiliation:
+      - ref: 1
+  - name: Tamás A. Földes
+    orcid: 0000-0002-0623-9149
+    affiliation:
+      - ref: 1
+  - name: Matti Vuorre
+    orcid: 0000-0001-5052-066X
+    affiliation:
+      - ref: 2
+  - name: Andrew K. Przybylski
+    orcid: 0000-0001-5547-2185
+    affiliation:
+      - ref: 1
+affiliations:
+  - id: 1
+    name: University of Oxford
+    department: Oxford Internet Institute
+  - id: 2
+    name: Tilburg University
+    department: Department of Social Psychology
+abstract: |
+  The harms attributed to video game play are said to arise when play displaces sleep, exercise, and time with others. For displacement to explain harm, play must take this time, losing it must lower wellbeing, and the loss must be worse because play fills it. We examined these conditions in 30 days of 24-hour time-use diaries from 1,047 US adults who play video games (13,622 days, 10 activities), relating daily affect and life satisfaction to the preceding 24 hours (7,452 daily surveys, 646 participants). Because an activity can be cut short or left out, we modelled whether and for how long each happened. Play took time mostly from other digital media, which were cut short, and from offline leisure and social time, which was also left out. Sleep was delayed more than shortened, and exercise was almost unchanged. No activity cut short for play was associated with lower wellbeing, and wellbeing was higher when the time came from other digital media or work. For offline leisure and exercise, whether the activity happened mattered more than how long it lasted. Wellbeing was lower after 24 hours without offline leisure and social time, and affect after 24 hours without exercise. We found no evidence that these differences were larger when play, rather than another activity, filled the time. In these exploratory within-person associations, the wellbeing cost attributed to video games appears to lie in the activities that drop out of a day rather than in the play that replaces them.
+categories: [video games, wellbeing, time use, displacement, compositional data analysis, diary study]
+authornote: |
+  Data: Open Play version 1.3.1 at Zenodo (10.5281/zenodo.24477397).
+  Analysis code: <https://github.com/Thomhak/when-people-play>. This study was not preregistered.
+date: last-modified
+bibliography: bibliography.bib
+csl: apa.csl
+format:
+  preprint-typst:
+    wordcount: true
+    citeproc: true
+  docx: default
+  html:
+    toc: true
+    toc-location: left
+    theme: cosmo
+    embed-resources: true
+    format-links:
+      - text: PDF
+        href: index.pdf
+        icon: file-pdf
+      - docx
+crossref:
+  custom:
+    - kind: float
+      key: tbla
+      reference-prefix: Table A
+      caption-prefix: Table A
+      space-before-numbering: false
+      caption-location: top
+    - kind: float
+      key: tblb
+      reference-prefix: Table B
+      caption-prefix: Table B
+      space-before-numbering: false
+      caption-location: top
+    - kind: float
+      key: figb
+      reference-prefix: Figure B
+      caption-prefix: Figure B
+      space-before-numbering: false
+    - kind: float
+      key: tblc
+      reference-prefix: Table C
+      caption-prefix: Table C
+      space-before-numbering: false
+      caption-location: top
+execute:
+  echo: false
+  warning: false
+  message: false
+  cache: false
+---
+
+```{=typst}
+// Tables and figures of the appendices are numbered by appendix ("Table B1"). Typst puts a space between the
+// supplement ("Table D") and the number, so their captions and the references to them are set here without it.
+#let appx-kinds = ("quarto-float-tbla", "quarto-float-tblb", "quarto-float-figb", "quarto-float-tblc")
+#show figure.caption: it => {
+  if it.kind in appx-kinds [
+    #set align(left)
+    #set par(first-line-indent: 0em)
+    #emph([#it.supplement#context it.counter.display(it.numbering).])
+    #it.body
+  ] else { it }
+}
+#show ref: it => {
+  let el = it.element
+  if el != none and el.func() == figure and el.kind in appx-kinds {
+    link(el.location(), [#el.supplement#context numbering(el.numbering, ..counter(figure.where(kind: el.kind)).at(el.location()))])
+  } else { it }
+}
+#show figure.where(kind: "quarto-float-figb"): set block(width: 100%)
+```
+
+```{r}
+#| label: setup
+#| include: false
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(tidyr)
+  library(ggplot2)
+  library(tinytable)
+  library(brms)
+  library(cmdstanr)
+})
+source("R/helpers.R")
+source("R/fig-helpers.R")
+theme_set(theme_wpp())
+options(mc.cores = 4, brms.backend = "cmdstanr")
+OP_CLEAN <- "data/open-play/data/clean"    # read only when a cache file is missing
+SEED     <- 20260903
+pri      <- prior(normal(0, 10), class = "b")
+dir.create("models", showWarnings = FALSE)   # brm(file = ) saves the fits here
+
+fmt <- function(x, d = 1) sub("-", "\u2212", formatC(round(x, d) + 0, format = "f", digits = d), fixed = TRUE)  # true minus sign
+big <- function(x) format(x, big.mark = ",")
+ci  <- function(m, lo, hi, d = 2) paste0(fmt(m, d), " [", fmt(lo, d), ", ", fmt(hi, d), "]")
+# Tables: plain ASCII cells; tt_grouped() puts a bold label above each group of rows.
+TBL_FONT <- 0.85
+tt_plain <- function(x, width, notes = NULL) {
+  x <- as.data.frame(x, check.names = FALSE)
+  x[] <- lapply(x, \(v) if (is.character(v)) gsub("\u2212", "-", v, fixed = TRUE) else v)
+  tt(x, width = width, notes = notes) |>
+    style_tt(fontsize = TBL_FONT) |>
+    style_tt(j = 1, align = "l") |>
+    style_tt(i = 0, fontsize = TBL_FONT) |>
+    style_tt(i = "notes", fontsize = TBL_FONT)
+}
+tt_grouped <- function(x, group, width, notes = NULL) {
+  g <- as.character(group); i <- which(!duplicated(g))
+  tt_plain(x, width, notes) |>
+    group_tt(i = as.list(setNames(i, g[i]))) |>
+    style_tt(i = "groupi", bold = TRUE, align = "l", fontsize = TBL_FONT) |>
+    style_tt(i = "~groupi", j = 1, indent = 1)
+}
+```
+
+```{r}
+#| label: data
+#| include: false
+# Data written by preprocessing.qmd
+d        <- readRDS("output/d.rds")              # the included diary days
+episodes <- readRDS("output/episodes.rds")
+win      <- readRDS("output/windows.rds")        # the 24 hours before each daily survey
+# episodes recorded as Other and the category each received
+oth_all  <- readRDS("output/other_coded.rds")
+oth      <- oth_all |> semi_join(d, by = c("pid", "daily_wave", "date"))
+wd       <- wb_fit_data(win, "affect")           # the windows of the wellbeing model, with its terms
+# each activity: mean minutes, SD of person means, share of days without it
+comp <- zero_report(d) |>
+  left_join(purrr::map_dfr(PARTS, \(p) tibble(part = p, between_sd = sd(tapply(d[[p]], d$pid, mean)))), by = "part")
+demo <- cache_rds(
+  readr::read_csv(file.path(OP_CLEAN, "survey_intake.csv.gz"), show_col_types = FALSE) |>
+    filter(pid %in% unique(d$pid)) |>
+    select(pid, age, gender, employment, qualified, panel_source, local_timezone),
+  "output/demographics.rds")
+n_uk <- cache_rds({ raw <- read_open_play(OP_CLEAN); length(uk_pilot_pids(raw$timeuse, raw$intake)) }, "output/uk_pilot.rds")
+# share of diary days with play in each local clock hour, weekdays and weekends
+tempo <- cache_rds({
+  ep_g <- episodes |> semi_join(d, by = c("pid", "daily_wave")) |> filter(part == "gaming")
+  tidyr::crossing(d |> distinct(pid, daily_wave, weekend = weekend_covered), hour = 0:23) |>
+    left_join(ep_g, by = c("pid", "daily_wave"), relationship = "many-to-many") |>
+    mutate(on = overlap_minutes(start_time, end_time, hour, hour + 1) > 0) |>
+    summarise(on = any(on, na.rm = TRUE), .by = c(pid, daily_wave, weekend, hour)) |>
+    summarise(p = mean(on), .by = c(hour, weekend))
+}, "output/tempogram.rds")
+```
+
+```{r}
+#| label: rq1
+#| include: false
+# RQ1: what gives way to play on the diary day, overall and by type of day, and the night after play
+pt     <- cache_rds(play_transfer(d |> mutate(weekend = weekend_covered)), "output/play_transfer.rds")
+ptd    <- cache_rds(transfer_daytype(d), "output/transfer_daytype.rds")
+nd     <- night_data(win, d)
+nights <- cache_rds(night_models(nd), "output/nights.rds")
+```
+
+```{r}
+#| label: wellbeing-model
+#| include: false
+# The wellbeing model for both measures and its two checks (stress item; surveys 22 to 26 hours apart), one fit at a time
+fit_w1 <- function(nm) {
+  brm(wb_fit_formula(nm), data = wb_fit_data(win, nm), prior = pri, chains = 4, iter = 8000, warmup = 2000, thin = 3,
+      seed = SEED, file = file.path("models", paste0("wellbeing_", nm)))
+}
+res <- lapply(setNames(nm = WB_FITS), \(nm) cache_rds({
+  m <- fit_w1(nm)
+  wb_results(m, wb_fit_data(win, nm), nm, keep_draws = nm %in% WB_MAIN)
+}, file.path("output", paste0("results_", nm, ".rds"))))
+from_res <- \(what) purrr::map_dfr(res, what)
+diagn <- from_res("diag"); cuts <- from_res("cut"); lefts <- from_res("left"); repl <- from_res("replacements")
+shape <- from_res("shape"); draws <- from_res("draws")
+```
+
+```{r}
+#| label: checks
+#| include: false
+# Robustness checks, anchors, validity of the daily items and retention
+rev  <- cache_rds(wb_reverse(win), "output/reverse.rds")
+# zeros replaced by 1, 6.5 and 30 minutes (six fits, one at a time)
+resz <- lapply(setNames(nm = WB_MAIN), \(nm) lapply(setNames(ZR_C, ZR_LAB), \(c_min) {
+  tag <- paste0(nm, "_c", sub(".", "p", c_min, fixed = TRUE))
+  cache_rds({
+    dat <- zr_fit_data(win, nm, c_min)
+    m <- brm(zr_formula(WB_Y[[nm]]), data = dat, prior = pri, chains = 4, iter = 8000, warmup = 2000, thin = 3,
+             seed = SEED, file = file.path("models", paste0("zeros_", tag)))
+    zr_results(m, dat, nm, c_min)
+  }, file.path("output", paste0("zeros_", tag, ".rds")))
+}))
+zr <- bind_rows(
+  bind_rows(cuts |> filter(moved == 30) |> mutate(kind = "cut"), lefts |> filter(into == "play") |> mutate(kind = "left")) |>
+    filter(fit %in% WB_MAIN) |> mutate(model = "wellbeing model"),
+  purrr::map_dfr(resz, \(r) purrr::map_dfr(r, "contrasts")) |> mutate(model = paste(c_min, "min"))) |>
+  transmute(fit, kind, activity, model, n_pids, est, lo, hi)
+diagz <- purrr::map_dfr(resz, \(r) purrr::map_dfr(r, "diag"))
+looz  <- purrr::map_dfr(setNames(nm = WB_MAIN), .id = "fit", \(nm) purrr::map_dfr(resz[[nm]], .id = "model", \(r) elpd_diff(r$elpd, res[[nm]]$elpd)))
+# the model refitted with the added terms (two fits), its out-of-sample fit and its contrasts
+resx <- lapply(setNames(nm = WB_MAIN), \(nm) cache_rds({
+  dat <- ax_fit_data(win, nm)
+  m <- brm(wb_formula(WB_Y[[nm]], extra = AX_TERMS), data = dat, prior = pri, chains = 4, iter = 8000, warmup = 2000, thin = 3,
+           seed = SEED, file = file.path("models", paste0("added_terms_", nm)))
+  wb_results(m, dat, nm, stats = ax_stats, design = ax_design, within = c(WB_WITHIN, AX_TERMS))
+}, file.path("output", paste0("added_terms_", nm, ".rds"))))
+loox <- purrr::map_dfr(setNames(nm = WB_MAIN), .id = "fit", \(nm) elpd_diff(resx[[nm]]$elpd, res[[nm]]$elpd))
+three <- \(r, model) bind_rows(
+  purrr::map_dfr(r, "cut") |> filter(moved == 30) |> mutate(kind = "cut", other = NA_character_),
+  purrr::map_dfr(r, "left") |> filter(into == "play") |> mutate(kind = "left", other = NA_character_),
+  purrr::map_dfr(r, "replacements") |> mutate(kind = "replacement")) |>
+  transmute(fit, model = model, kind, activity, other, n_pids, est, lo, hi)
+addc <- bind_rows(three(res[WB_MAIN], "additive"), three(resx, "interactions"))
+sens <- cache_rds(purrr::map_dfr(WB_MAIN, \(nm) {
+  dat <- wb_fit_data(win, nm) |> filter(!is.na(stress)) |> mutate(stress = as.numeric(stress)) |>
+    left_join(d |> transmute(pid, base_date = covered_date, dt_start = day_type_same, dt_end = day_type_next), by = c("pid", "base_date"))
+  lv <- setdiff(DAY_TYPE_LEVELS, "work_day")
+  for (l in lv) { dat[[paste0("ds_", l)]] <- as.numeric(dat$dt_start == l); dat[[paste0("de_", l)]] <- as.numeric(dat$dt_end == l) }
+  dat <- dat |> filter(!is.na(dt_start), !is.na(dt_end))
+  wb_sensitivity(dat, WB_Y[[nm]], WB_PW,
+                 list(stress = "stress", day_type = c(paste0("ds_", lv), paste0("de_", lv)))) |>
+    mutate(fit = nm, n = nrow(dat), n_pids = n_distinct(dat$pid))
+}), "output/sensitivity.rds")
+# what one point is worth: within-person contrasts without a model
+anch <- cache_rds({
+  contrast <- function(x, y, flag, label) {
+    pp <- x |> filter(!is.na(.data[[y]]), !is.na(.data[[flag]])) |> filter(n_distinct(.data[[flag]]) == 2, .by = pid) |>
+      summarise(diff = mean(.data[[y]][.data[[flag]]]) - mean(.data[[y]][!.data[[flag]]]), .by = pid)
+    tibble(outcome = y, anchor = label, est = mean(pp$diff), se = sd(pp$diff) / sqrt(nrow(pp)), n_pids = nrow(pp)) |>
+      mutate(lo = est - 1.96 * se, hi = est + 1.96 * se)
+  }
+  x  <- wd |> left_join(d |> transmute(pid, base_date = covered_date, day_type = day_type_next), by = c("pid", "base_date")) |>
+    mutate(is_stress = stress, is_off = day_type == "day_off")
+  purrr::map_dfr(c("affect", "life_sat"), \(y) {
+    w <- x |> filter(!is.na(.data[[y]])) |> mutate(a_w = .data[[y]] - mean(.data[[y]]), n = n(), .by = pid) |> filter(n >= 2)
+    bind_rows(contrast(x, y, "is_stress", "stress"),
+              contrast(x |> filter(day_type %in% c("work_day", "day_off")), y, "is_off", "day off"),
+              tibble(outcome = y, anchor = "within-person SD", est = sqrt(mean(tapply(w$a_w, w$pid, var))), se = NA, n_pids = n_distinct(w$pid), lo = NA, hi = NA))
+  })
+}, "output/anchors.rds")
+# minutes of each part in a person's windows with a stressful event against those without
+stress_min <- cache_rds({
+  x <- wd |> filter(!is.na(stress)) |> filter(n_distinct(stress) == 2, .by = pid) |> mutate(`play, present` = as.numeric(play > 0))
+  purrr::map_dfr(c(WB_ORDER, "play, present"), \(p) {
+    pp <- x |> summarise(diff = mean(.data[[p]][stress]) - mean(.data[[p]][!stress]), .by = pid)
+    tibble(activity = p, est = mean(pp$diff), se = sd(pp$diff) / sqrt(nrow(pp)), n_pids = nrow(pp)) |>
+      mutate(lo = est - 1.96 * se, hi = est + 1.96 * se)
+  })
+}, "output/stress_minutes.rds")
+# convergent validity of the daily items against the biweekly scales
+validity <- cache_rds({
+  bw <- readr::read_csv(file.path(OP_CLEAN, "survey_biweekly.csv.gz"), show_col_types = FALSE,
+                        col_select = c(pid, life_sat, affective_valence, starts_with("wemwbs_"), starts_with("promis_"))) |>
+    filter(pid %in% wd$pid) |>
+    mutate(wemwbs = rowMeans(pick(starts_with("wemwbs_"))), promis = rowMeans(pick(starts_with("promis_")))) |>
+    summarise(WEMWBS = mean(wemwbs, na.rm = TRUE), `PROMIS depression` = mean(promis, na.rm = TRUE),
+              `Cantril ladder` = mean(life_sat, na.rm = TRUE), .by = pid)
+  pv <- wd |> summarise(affect = mean(affect, na.rm = TRUE), life_sat = mean(life_sat, na.rm = TRUE), .by = pid) |> left_join(bw, by = "pid")
+  tidyr::expand_grid(daily = c("affect", "life_sat"), criterion = setdiff(names(bw), "pid")) |>
+    purrr::pmap_dfr(\(daily, criterion) {
+      ct <- cor.test(pv[[daily]], pv[[criterion]])
+      tibble(daily = daily, criterion = criterion, r = unname(ct$estimate), lo = ct$conf.int[1], hi = ct$conf.int[2]) })
+}, "output/validity.rds")
+# retention over study days 1 to 30, and whether contributing a day depended on the last observed affect
+grid30 <- tidyr::crossing(pid = unique(d$pid), wave = 1:30) |>
+  left_join(d |> transmute(pid, wave, contributed = TRUE, affect = affect_next), by = c("pid", "wave")) |>
+  mutate(contributed = coalesce(contributed, FALSE))
+ret <- grid30 |> summarise(p = mean(contributed), .by = wave)
+att <- cache_rds({
+  x <- grid30 |> arrange(pid, wave) |> mutate(affect_last = lag(zoo::na.locf(affect, na.rm = FALSE)), .by = pid) |>
+    filter(wave > 1, !is.na(affect_last)) |>
+    left_join(demo |> transmute(pid, age, gender3 = case_when(gender == "Man" ~ "man", gender == "Woman" ~ "woman", TRUE ~ "nonbinary_other")), by = "pid")
+  broom::tidy(glm(contributed ~ scale(affect_last) + scale(age) + gender3 + wave, family = binomial, data = x))
+}, "output/attrition_model.rds")
+```
+
+```{r}
+#| label: derived
+#| include: false
+# Quantities for the text, accessors of single results, and guards that stop the render when the numbers no longer back the text.
+n_days <- nrow(d); n_pids <- n_distinct(d$pid); n_win <- nrow(wd); p_win <- n_distinct(wd$pid)
+sv         <- readRDS("output/survey.rds")
+n_wb       <- sum(!is.na(sv$affect) & sv$pid %in% d$pid)      # daily wellbeing measures of the participants
+# the participants of the wellbeing analyses beside the others
+cmp <- demo |> mutate(analysed = pid %in% wd$pid) |>
+  left_join(d |> summarise(days = n(), play = mean(gaming > 0), .by = pid), by = "pid") |>
+  left_join(sv |> filter(!is.na(affect)) |> summarise(affect = mean(affect), .by = pid), by = "pid") |>
+  summarise(n = n(), age = mean(age, na.rm = TRUE), men = mean(gender == "Man", na.rm = TRUE) * 100, days = median(days),
+            play = mean(play) * 100, affect = mean(affect, na.rm = TRUE), .by = analysed)
+cmpv <- \(v, a = TRUE) cmp[[v]][cmp$analysed == a]
+n_unqual   <- sum(!demo$qualified)
+days_pp    <- as.numeric(table(d$pid)); win_pp <- as.numeric(table(wd$pid))
+h_first    <- median(24 - wd$rep_h)                           # hours of a window before 04:00, equal to the hours of the survey's own day still ahead
+zeros_win  <- rowSums(wd[, WB_ORDER] == 0)
+absent     <- colMeans(wd[, WB_ORDER] == 0) * 100              # share of windows without each part
+n_patterns <- nrow(distinct(as.data.frame(wd[, WB_ORDER] > 0)))
+n_all_parts <- sum(rowSums(wd[, WB_ORDER] > 0) == length(WB_ORDER))   # windows that hold every part
+# the share of the recorded time on the included diary days that participants recorded as Other
+other_share <- sum(oth$minutes) / (sum(d$total_raw) + sum(oth$minutes[is.na(oth$category)])) * 100
+n_no_night <- sum(is.na(win$night_on))
+never_work <- mean(tapply(wd$work > 0, wd$pid, sum) == 0) * 100
+med_min    <- \(p) round(median(wd[[p]][wd[[p]] > 0]))
+r_person   <- with(wd |> summarise(a = mean(affect), l = mean(life_sat), .by = pid), cor(a, l))
+r_within   <- with(wd |> mutate(a = affect - mean(affect), l = life_sat - mean(life_sat), .by = pid), cor(a, l))
+att_or     <- exp(att$estimate[att$term == "scale(affect_last)"]); att_p <- att$p.value[att$term == "scale(affect_last)"]
+typed      <- d |> filter(!is.na(day_type_same), day_type_same != "other")
+free_play  <- mean(typed$day_type_same[typed$gaming > 0] != "work_day") * 100
+free_noplay <- mean(typed$day_type_same[typed$gaming == 0] != "work_day") * 100
+flows      <- gives_way_flows(pt)                              # minutes each activity gives up on a day with play, by form
+how_min    <- \(h) sum(flows$minutes[flows$how == h])
+
+# Text formats. Model contrasts: posterior mean, 95% credible interval. Mixed models: estimate, 95% confidence interval.
+iv   <- \(lo, hi, d) paste0("[", fmt(lo, d), ", ", fmt(hi, d), "]")
+cri  <- \(r, d = 2) paste0(fmt(r$est, d), ", 95% CrI ", iv(r$lo, r$hi, d))
+cin  <- \(r, d = 1, u = "") paste0(fmt(r$est, d), u, ", 95% CI ", iv(r$lo, r$hi, d))
+crv  <- \(r, d = 2) paste0("95% CrI ", iv(r$lo, r$hi, d))                        # the interval alone
+civ  <- \(r, d = 2) paste0("95% CI ", iv(r$lo, r$hi, d))
+nz   <- \(x, d = 2) sub("0.", ".", fmt(x, d), fixed = TRUE)                       # a correlation or p value, without the leading zero
+
+# Accessors of single results; each must return exactly one row.
+one  <- \(r) { stopifnot(nrow(r) == 1); r }
+acc  <- \(a) pt$acct |> filter(activity == a, contrast == "play day vs no-play day") |> one()
+frm  <- \(a, q) pt$form |> filter(activity == a, quantity == q, contrast == "play day vs no-play day") |> one()
+left_share <- \(a) frm(a, "dropped")$est / acc(a)$est * 100     # share of an activity's lost minutes lost by being left out
+ptk  <- \(a, k) ptd |> filter(activity == a, kind == k, contrast == "play day vs no-play day") |> one()
+ngt  <- \(o, t = "per hour of play") nights |> filter(outcome == o, term == t) |> one()
+cutc <- \(a, f = "affect", m = 30) cuts |> filter(fit == f, activity == a, moved == m) |> one()
+lft  <- \(a, i = "play", f = "affect") lefts |> filter(fit == f, activity == a, into == i) |> one()
+rpl  <- \(a, o, f = "affect") repl |> filter(fit == f, activity == a, other == o) |> one()
+rvs  <- \(p, o = "affect", q = "minutes") rev |> filter(outcome == o, part == p, quantity == q) |> one()
+zrc  <- \(k, a, m, f = "affect") zr |> filter(fit == f, kind == k, activity == a, model == m) |> one()
+anc  <- \(a, o = "affect") anch |> filter(outcome == o, anchor == a) |> one()
+smn  <- \(a) stress_min |> filter(activity == a) |> one()                         # minutes in windows with a stressful event against those without
+kept <- \(a, o = "affect") cutc(a, paste0(o, "_stress"))$est / cutc(a, o)$est     # share of a contrast that remains with the stress item
+kept_odw <- sapply(c("other_digital", "work"), \(a) sapply(c("affect", "lifesat"), \(o) kept(a, o)))   # for other digital media and work, both measures
+dg   <- \(f) diagn |> filter(fit == f) |> one()
+sn   <- \(t, f = "affect") sens |> filter(fit == f, term == t) |> one()
+bmk  <- \(t, b, f = "affect") sn(t, f)$benchmarks[[1]] |> filter(benchmark == b) |> one()
+adc  <- \(k, a, o = NA, f = "affect", m = "interactions") addc |> filter(fit == f, model == m, kind == k, activity == a, other %in% o) |> one()
+lox  <- \(f = "affect") loox |> filter(fit == f) |> one()
+diagx <- purrr::map_dfr(resx, "diag")                               # convergence of the two refits with the added terms
+# Directions of sets of results; an empty set is an error, not a pass.
+some <- \(r) { stopifnot(nrow(r) > 0); r }
+up   <- \(r) all(some(r)$lo > 0); dn <- \(r) all(some(r)$hi < 0); nil <- \(r) all(some(r)$lo < 0 & r$hi > 0)
+main <- \(x) x |> filter(fit %in% WB_MAIN)
+shown <- \(x) x |> filter(n_pids >= MIN_SHOWN)
+ZRM  <- c("1 min", "6.5 min", "30 min")
+addi <- shown(addc) |> filter(model == "interactions")              # the contrasts when the model's additive form is relaxed
+elpd <- \(f = "affect") paste0(fmt(lox(f)$elpd_diff, 1), ", *SE* = ", fmt(lox(f)$se_diff, 1))   # out-of-sample fit, refit minus model
+n_repl <- nrow(shown(main(repl)) |> filter(fit == "affect"))        # replacement comparisons per wellbeing measure
+# contrasts whose interval changes side between a refit and the model, among those enough people can make
+status  <- \(x) x |> mutate(s = case_when(lo > 0 ~ "up", hi < 0 ~ "dn", TRUE ~ "nil"))
+changed <- function(version) {
+  x <- bind_rows(cuts |> filter(moved == 30) |> mutate(kind = "cut", other = NA_character_), lefts |> filter(into == "play") |> mutate(kind = "left", other = NA_character_),
+                 repl |> mutate(kind = "repl")) |> shown() |> status() |> mutate(outcome = sub("_.*", "", fit), v = if_else(fit %in% WB_MAIN, "main", sub(".*_", "", fit)))
+  inner_join(x |> filter(v == "main"), x |> filter(v == version), by = c("outcome", "kind", "activity", "other"), suffix = c("", "_refit")) |> filter(s != s_refit)
+}
+chg_stress <- changed("stress"); chg_near <- changed("near24")
+# contrasts of RQ2 whose interval excludes zero in only one of the two models
+zr_s   <- status(zr) |> select(fit, kind, activity, model, s) |> pivot_wider(names_from = model, values_from = s)
+zr_dif <- sapply(ZRM, \(m) zr_s[[m]] != zr_s[["wellbeing model"]])
+zr_w   <- zr |> mutate(w = hi - lo) |> select(fit, kind, activity, model, w) |> pivot_wider(names_from = model, values_from = w)
+n_narrower <- sum(sapply(ZRM, \(m) sum(zr_w[[m]] < zr_w[["wellbeing model"]])))   # comparisons in which the conventional model's interval is the narrower one
+# the refit with the added terms against the model, in the same way
+chg_add <- inner_join(status(shown(addc)) |> filter(model == "additive"), status(shown(addc)) |> filter(model == "interactions"),
+                      by = c("fit", "kind", "activity", "other"), suffix = c("", "_refit")) |> filter(s != s_refit)
+
+stopifnot(
+  n_days == 13622, n_pids == 1047, n_win == 7452, p_win == 646,                       # the numbers the abstract states
+  all(diagn$max_rhat < 1.01), all(diagn$min_bulk > 400), all(diagn$min_tail > 400), all(diagn$divergent == 0),
+  n_all_parts < 10, mean(wd$rep_h >= 8) > .95, mean(d$link_gap == -1) > .99,          # hardly a window holds all parts; surveys in the afternoon or evening; the diary describes the day before
+  identical(setdiff(comp$part[order(-comp$mean_min)], "gaming"), ACT_ORDER),          # the order of the activities in the figures
+  MIN_SHOWN == 50,                                                                     # the number the captions state
+  (tempo |> summarise(p = mean(p), .by = hour) |> slice_max(p, n = 1))$hour %in% 18:22,  # play is most common in the evening
+  # the participants of the wellbeing analyses resemble the others, who contributed few days
+  abs(cmpv("age") - cmpv("age", FALSE)) < 4, abs(cmpv("men") - cmpv("men", FALSE)) < 5, abs(cmpv("play") - cmpv("play", FALSE)) < 5,
+  abs(cmpv("affect") - cmpv("affect", FALSE)) < 3, cmpv("days", FALSE) < 5, cmpv("days") > 14, sum(cmp$n) == n_pids,
+  min(main(cuts)$n_pids) >= MIN_SHOWN, min(main(lefts)$n_pids[main(lefts)$into == "play"]) >= MIN_SHOWN,   # every contrast in Figures 4 and 5 can be made by enough people
+  # RQ1: every activity loses time; other screens, offline leisure and work give most; exercise almost nothing
+  all(pt$acct$est[pt$acct$contrast == "play day vs no-play day" & pt$acct$activity != "gaming"] < 0),
+  abs(sum(flows$minutes) - acc("gaming")$est) < 0.5,                                   # the minutes of play are the minutes the others lose
+  n_distinct(flows$activity) == 9,                                                     # "one stream for each of the other activities"
+  rank(pt$acct$est[pt$acct$contrast == "play day vs no-play day"])[match(c("other_digital", "offline_leisure", "work", "sleep", "travel"),
+       pt$acct$activity[pt$acct$contrast == "play day vs no-play day"])] == 1:5,
+  nil(acc("exercise")), dn(acc("household")), left_share("other_digital") < 20, left_share("work") > 50, free_play > free_noplay,
+  sum(pt$acct$hi[pt$acct$contrast == "play day vs no-play day" & pt$acct$activity != "gaming"] < 0) == 8,   # eight of the nine intervals exclude zero: all but that of exercise
+  nil(frm("exercise", "dp")), frm("exercise", "dp")$est > 0,                           # exercise slightly, not reliably, more likely on a day with play
+  how_min("Cut short") > 1.8 * how_min("Left out"), how_min("Cut short") < 2.4 * how_min("Left out"),   # "about two thirds ... one third"
+  dn(frm("other_digital", "dp")), abs(frm("other_digital", "dp")$est) < .05,           # other digital media slightly less likely to be used at all
+  abs(ptk("work", "work day")$est) < 0.6 * abs(acc("work")$est), abs(ptk("work", "day without work")$est) < 0.6 * abs(acc("work")$est),
+  abs(ptk("work", "work day")$est) > 0.4 * abs(acc("work")$est), abs(ptk("work", "day without work")$est) > 0.4 * abs(acc("work")$est),
+  all(sapply(c("work day", "day without work"), \(k) setequal(head((ptd |> filter(kind == k, activity != "gaming", contrast == "play day vs no-play day") |> arrange(est))$activity, 2), c("other_digital", "offline_leisure")))),
+  dn(frm("offline_leisure", "dp")), dn(frm("offline_leisure", "dm")), !dn(frm("exercise", "dp")), dn(frm("exercise", "dm")),
+  # the night: sleep begins later than it ends later, so the night is shorter; no clear difference by the next day
+  ngt("onset")$est > 1.5 * abs(ngt("length")$est), up(ngt("wake")), dn(ngt("length")),
+  ngt("onset")$est > 11, ngt("onset")$est < 17, ngt("wake")$est / ngt("onset")$est > .35, ngt("wake")$est / ngt("onset")$est < .65,
+  nil(nights |> filter(term == "difference")),
+  abs(ngt("length")$est) > 3, abs(ngt("length")$est) < 10, abs(acc("sleep")$est) / (acc("gaming")$est / 60) > 3,
+  abs(acc("sleep")$est) / (acc("gaming")$est / 60) < 10,
+  # RQ2, cut short: no activity lower; other digital media and work higher in every fit; personal care higher for life satisfaction only
+  !any(cuts$hi[cuts$moved == 30] < 0),
+  up(cuts |> filter(moved == 30, activity %in% c("other_digital", "work"))),
+  up(cutc("personal_care", "lifesat")), nil(cutc("personal_care")), nil(cutc("personal_care", "lifesat_stress")),
+  nil(main(cuts) |> filter(moved == 30, !activity %in% c("other_digital", "work", "personal_care"))),
+  nil(cutc("sleep", m = 60)), nil(cutc("sleep", "lifesat", 60)),
+  min(cutc("sleep", m = 60)$lo, cutc("sleep", "lifesat", 60)$lo) > -0.25,             # "a loss of more than a quarter of a point" at one hour (Results and Discussion)
+  up(main(cuts) |> filter(activity == "other_digital")),
+  # the contrasts grow with the minutes, somewhat less than in proportion
+  all(sapply(c("other_digital", "work"), \(a) cutc(a, m = 120)$est > 2.5 * cutc(a)$est & cutc(a, m = 120)$est < 3.5 * cutc(a)$est)),
+  all(sapply(c("other_digital", "work"), \(a) cutc(a, m = 60)$est > 1.5 * cutc(a)$est & cutc(a, m = 60)$est < 2 * cutc(a)$est)),
+  all(sapply(setdiff(ACTS, "sleep"), \(a) cutc(a, m = 60)$n_windows < cutc(a, m = 5)$n_windows)), cutc("sleep", m = 60)$n_windows == cutc("sleep", m = 5)$n_windows,
+  max(main(cuts)$hi[main(cuts)$moved <= 60]) < 3, min(main(cuts)$lo[main(cuts)$moved <= 60]) > -2,     # Figure 4 holds every band   # the right end of each curve but that of sleep rests on fewer windows
+  min(with(addi |> filter(kind == "replacement", activity == "offline_leisure"), (hi - lo) / 2)) > 0.7,   # "room for differences of about a point"
+  # RQ2, left out: offline leisure lower in every fit, exercise lower for affect, work higher for life satisfaction
+  dn(lefts |> filter(activity == "offline_leisure", into == "play")),
+  dn(lefts |> filter(grepl("^affect", fit), activity == "exercise", into == "play")), nil(lft("exercise", f = "lifesat")),
+  up(lft("work", f = "lifesat")), nil(lft("work")),
+  identical(sort((main(lefts) |> filter(into == "play", lo > 0))$activity), "work"),   # "One absence was associated with higher wellbeing"
+  nil(main(lefts) |> filter(into == "play", activity %in% c("other_digital", "household", "travel", "education"))),
+  nil(cutc("offline_leisure", m = 120)), nil(cutc("offline_leisure", "lifesat", 120)),
+  abs(lft("offline_leisure")$minutes - 120) < 40,                                      # "a similar amount of time"
+  abs(lft("offline_leisure")$est + 1.5) < 0.3,                                         # "about one and a half points lower"
+  all(sapply(c("affect", "lifesat"), \(f) lft("offline_leisure", f = f)$est > max(lft("offline_leisure", "other_digital", f)$est, lft("offline_leisure", "work", f)$est))),
+  # offline leisure left out is lower whatever takes the time (affect); play is among the three smallest losses
+  dn(shown(main(lefts)) |> filter(fit == "affect", activity == "offline_leisure")),
+  rank(-(shown(lefts) |> filter(fit == "affect", activity == "offline_leisure"))$est)[(shown(lefts) |> filter(fit == "affect", activity == "offline_leisure"))$into == "play"] <= 3,
+  # RQ3: play is never the worse replacement, in any fit; better than other digital media and work everywhere
+  !any(shown(repl)$hi < 0),
+  up(shown(repl) |> filter(other %in% c("other_digital", "work"))),
+  up(shown(main(repl)) |> filter(fit == "lifesat", other == "personal_care")), nil(shown(main(repl)) |> filter(fit == "affect", other == "personal_care")),
+  nil(shown(main(repl)) |> filter(other %in% c("sleep", "offline_leisure", "household", "travel", "education", "exercise"))),
+  # the two refits: what changes (stress item: eight results for life satisfaction; surveys 22 to 26 hours apart: ten)
+  up(cutc("sleep", "lifesat_near24")), nil(lft("work", f = "lifesat_near24")), up(lft("work", f = "lifesat_stress")),
+  dn(lft("exercise", f = "lifesat_near24")), nil(lft("exercise", f = "lifesat_stress")),
+  nrow(chg_stress) == 8, all(chg_stress$outcome == "lifesat"), all(chg_stress$s_refit == "nil"),
+  setequal(paste(chg_stress$kind, chg_stress$activity, chg_stress$other), c("cut personal_care NA", paste("repl", ABSENT, "personal_care"))),
+  nrow(chg_near) == 10, sum(chg_near$outcome == "lifesat") == 9,
+  setequal(paste(chg_near$outcome, chg_near$kind, chg_near$activity, chg_near$other),
+           c("lifesat cut sleep NA", "lifesat left exercise NA", "lifesat left work NA", "affect repl travel sleep",
+             paste("lifesat repl", c("offline_leisure", "exercise", "work", "household", "travel", "education"), "sleep"))),
+  all(chg_near$s_refit[chg_near$kind == "repl"] == "up"),
+  # the added terms: both fits converged, no better out-of-sample fit, fewer intervals exclude zero
+  all(diagx$max_rhat < 1.01), all(diagx$min_bulk > 400), all(diagx$min_tail > 400), all(diagx$divergent == 0),
+  length(AX_TERMS) == 13, all(loox$elpd_diff < 0), all(abs(loox$elpd_diff) < 2 * loox$se_diff), max(loox$k_high, looz$k_high) <= 5,
+  identical(addc$n_pids[addc$model == "additive"], addc$n_pids[addc$model == "interactions"]),   # the same edits on the same windows
+  !any(addi$hi[addi$kind == "cut"] < 0), up(addi |> filter(kind == "cut", activity %in% c("other_digital", "work"))),
+  nil(addi |> filter(kind == "cut", !activity %in% c("other_digital", "work"), !(fit == "lifesat" & activity == "personal_care"))),
+  dn(addi |> filter(kind == "left", activity == "offline_leisure")), dn(adc("left", "exercise")), nil(adc("left", "exercise", f = "lifesat")),
+  nil(adc("left", "work", f = "lifesat")),
+  setequal(with(chg_add |> filter(kind != "replacement"), paste(fit, kind, activity)), "lifesat left work"),
+  nil(addi |> filter(kind == "replacement", activity == "offline_leisure")),
+  sum(addi$kind == "replacement" & addi$hi < 0) == 1, dn(adc("replacement", "work", "travel", "lifesat")),
+  sum(addi$kind == "replacement") == 2 * n_repl,
+  sum(addi$kind == "replacement" & addi$lo > 0) < sum(shown(main(repl))$lo > 0) / 3,              # "against ... in the model"
+  # the reverse direction
+  up(rvs("play")), nil(rvs("play", "lifesat")), nil(rvs("offline_leisure")), up(rvs("offline_leisure", "lifesat")),
+  up(rvs("exercise", q = "presence")), up(rvs("exercise", "lifesat", "presence")), dn(rvs("other_digital", "lifesat")),
+  # zeros replaced: converged, predicts as well, contrasts depend on the constant, narrower intervals
+  all(diagz$max_rhat < 1.01), all(diagz$min_bulk > 400), all(diagz$min_tail > 400), all(diagz$divergent == 0),
+  all(looz$elpd_diff > 0), all(looz$elpd_diff < 2 * looz$se_diff),
+  !any(sapply(ZRM, \(m) (zr_s[[m]] == "up" & zr_s[["wellbeing model"]] == "dn") | (zr_s[[m]] == "dn" & zr_s[["wellbeing model"]] == "up"))),
+  up(zr |> filter(kind == "cut", activity %in% c("other_digital", "work"))),
+  dn(zr |> filter(fit == "affect", kind == "left", activity == "offline_leisure")),
+  dn(zrc("left", "exercise", "1 min")), nil(zrc("left", "exercise", "30 min")), abs(zrc("left", "exercise", "1 min")$est) > 3 * abs(zrc("left", "exercise", "30 min")$est),
+  n_narrower >= 3 * nrow(zr_s) - 1,
+  dn(zrc("cut", "exercise", "6.5 min")), nil(zrc("cut", "exercise", "1 min")), nil(zrc("cut", "exercise", "30 min")),
+  dn(zrc("cut", "offline_leisure", "30 min")), nil(zrc("cut", "offline_leisure", "1 min")), nil(zrc("cut", "offline_leisure", "6.5 min")),
+  nil(zr |> filter(fit == "affect", kind == "cut", activity %in% c("exercise", "offline_leisure"), model == "wellbeing model")),
+  all(sapply(c("exercise", "offline_leisure"), \(a) all(sapply(ZRM, \(m) zrc("cut", a, m)$est > zrc("cut", a, "wellbeing model")$lo & zrc("cut", a, m)$est < zrc("cut", a, "wellbeing model")$hi)))),
+  nil(zr |> filter(fit == "lifesat", kind == "cut", activity %in% c("exercise", "offline_leisure"))),
+  up(zr |> filter(kind == "left", activity == "other_digital", model %in% ZRM)), nil(zr |> filter(kind == "left", activity == "other_digital", model == "wellbeing model")),
+  nrow(zr_s) == 32, sum(rowSums(zr_dif) > 0) >= 10, sum(rowSums(zr_dif) == 3) >= 3,
+  # sensitivity: stress is far too weak on the side of the term to reach the robustness value
+  bmk("Pw_offline_leisure", "stress")$r2_d < sn("Pw_offline_leisure")$rv_alpha / 5,
+  bmk("Pw_offline_leisure", "stress")$r2_d < .002, sn("Pw_offline_leisure")$rv > .04,
+  abs(anc("day off")$est - abs(lft("offline_leisure")$est)) < 1.5,
+  # what the Discussion says in words
+  acc("offline_leisure")$est / acc("other_digital")$est > .75,
+  acc("gaming")$est > 170, acc("gaming")$est < 200,                                    # "about three more hours of play"
+  all(abs(c(cutc("other_digital")$est, cutc("work")$est, cutc("other_digital", "lifesat")$est, cutc("work", "lifesat")$est) - 1 / 3) < .15),
+  all(abs(c(cutc("other_digital", m = 120)$est, cutc("work", m = 120)$est, cutc("other_digital", "lifesat", 120)$est, cutc("work", "lifesat", 120)$est) - 1) < .4),
+  sum((shown(lefts) |> filter(fit == "affect", activity == "offline_leisure"))$est < lft("offline_leisure")$est) >= 7,   # "lower still with most other replacements"
+  all((shown(main(lefts)) |> filter(activity == "offline_leisure"))$est < 0), dn(shown(main(lefts)) |> filter(fit == "affect", activity == "exercise")),
+  nil(shown(repl) |> filter(fit == "lifesat_stress", other == "personal_care")),
+  # stressful events: less play and lower wellbeing; with the stress item the contrasts involving play shrink
+  dn(smn("play")), dn(smn("play, present")), nil(smn("personal_care")), smn("personal_care")$est > 0, smn("play")$n_pids > 300,
+  abs(smn("play")$est + 23) < 5, dn(anc("stress")), dn(anc("stress", "life_sat")), abs(anc("stress")$est + 11) < 1.5, abs(anc("stress", "life_sat")$est + 11) < 1.5,
+  kept("personal_care", "lifesat") > .5, kept("personal_care", "lifesat") < 2 / 3, kept("personal_care") < 2 / 3, all(kept_odw > .8), all(kept_odw < 1),
+  up(smn("travel")), nil(stress_min |> filter(!activity %in% c("play", "play, present", "travel"))),
+  # the paragraph of robustness checks in the Results
+  !any((cuts |> filter(!fit %in% WB_MAIN))$hi < 0), up(cuts |> filter(moved == 30, activity %in% c("other_digital", "work"), !fit %in% WB_MAIN)),
+  up(cutc("other_digital", "affect_stress")), up(cutc("other_digital", "lifesat_stress")), up(cutc("work", "affect_stress")), up(cutc("work", "lifesat_stress")),
+  up(rpl("offline_leisure", "sleep", "lifesat_near24")), nil(shown(main(repl)) |> filter(other == "sleep")),
+  r_within > .5, r_within < .75,
+  abs(acc("offline_leisure")$est) > abs(acc("sleep")$est), abs(acc("sleep")$est) > abs(acc("exercise")$est))
+
+alt_data <- paste0(
+  "Four panels. A: one participant's study days as rows of coloured activity episodes from 04:00 to 04:00, with a dot ",
+  "at each daily survey and an outline around the 24 hours before one of them. B: the share of diary days with play by ",
+  "clock hour, low in the early morning and highest in the evening, with similar lines for weekdays and weekends. C: ",
+  "mean minutes per day of the ten activities with their spread across participants, sleep the longest at about ",
+  round(comp$mean_min[comp$part == "sleep"]), " minutes, and beside each the share of diary days without it, from none ",
+  "for sleep to most days for education. D: histograms of the two daily wellbeing measures on their 0 to 100 ",
+  "scales, both with most answers in the upper half.")
+alt_gives_way <- paste0(
+  "A flow diagram in three stages. A block on the left, video game play with ", round(acc("gaming")$est), " minutes, fans out into nine streams, ",
+  "one for each activity that gave up time, from most to least. Other digital media gave up the most, about ", round(-acc("other_digital")$est),
+  " minutes, then offline leisure and social time, then work, and exercise gave up almost nothing. To the right of the activities each stream ",
+  "divides between two blocks. Cut short, about ", round(how_min("Cut short")), " minutes in all, receives almost all of the stream of other digital ",
+  "media. Left out, about ", round(how_min("Left out")), " minutes, receives most of the stream of work.")
+alt_presence <- paste0(
+  "Two panels of posterior distributions for affect and life satisfaction, one row per activity. A: thirty minutes ",
+  "moved into play. The distributions lie at zero for most activities and above zero for other digital media and work, ",
+  "and for life satisfaction also for personal care. B: the activity left out with play taking its time. Offline leisure and social time ",
+  "lies below zero for both measures and exercise for affect, work lies above zero for life satisfaction, ",
+  "and the rest overlap zero.")
+alt_minutes <- paste0(
+  "Nine small panels, one per activity, of the difference in wellbeing against the minutes moved into play, from 5 to ",
+  "60. The lines for other digital media and work rise steadily above zero, as does the line of life satisfaction for ",
+  "personal care. The lines for the other activities stay close to zero within widening bands.")
+alt_replacements <- paste0(
+  "Two panels of posterior distributions, for offline leisure and social time left out and for exercise left out, ",
+  "one row per other activity that could take the time. In both panels play as the replacement lies above zero ",
+  "against other digital media and work, and for life satisfaction against personal care, and overlaps zero against ",
+  "sleep, household and family care, travel and the other of the two activities. With offline leisure left out it ",
+  "also overlaps zero against education, a row that is empty in the exercise panel. No distribution lies below zero.")
+alt_matrix <- "Two grids of coloured cells, for affect and life satisfaction, with the activity left out in rows and the other replacement in columns. The columns for other digital media and work are blue in every row, which means higher wellbeing with play as the replacement, as is, more lightly and for life satisfaction only, the column for personal care. The other columns are close to white. A few cells are empty."
+alt_shape <- "A grid of ten small panels, one per part, of mean residuals for both wellbeing measures across tenths of the amount of the part. The points lie near zero without a trend."
+```
+
+# Introduction
+
+Do video games take time that people would otherwise spend on things that are better for them? The worry is older
+than the medium. Television, home computers, the internet, and social media have each been suspected of taking time
+from sleep, exercise, schoolwork, and other people, and the suspicion has organised a long line of research
+[@neumanDisplacementEffectAssessing1988; @MutzEtAl1993Reconsidering; @krautInternetParadoxSocial1998;
+@krautInternetParadoxRevisited2002; @nieSociabilityInterpersonalRelations2001; @nieHillygusTimeDiary2002;
+@valkenburgOnlineCommunicationAdolescent2007; @vandenbulckTelevisionViewingComputer2004; @exelmansSleepQualityNegatively2015]. For video games,
+the evidence that speaks most directly to wellbeing relates hours of play to how players feel, and it has repeatedly
+yielded estimates near zero. Studies that linked logged playtime to surveys, over periods from six weeks to several
+months and across platforms and games, found relations between the amount of play and wellbeing that were small or
+absent [@vuorreTimeSpentPlaying2022; @ballouRegisteredReportEvidence2024; @larrieuHowGamingMotives2023;
+@ballouPerceivedValueVideo2025; @johannesVideoGamePlay2021].
+
+These null results do not settle the displacement question, because displacement is not a claim about the amount of
+play. An hour of play is never added to a day but taken from something else, and an hour taken from sleep is a
+different exposure from an hour taken from television. An average over all the ways in which play enters a day can
+therefore be close to zero while play does harm when it takes the place of sleep or of an evening with friends, and
+good when it takes the place of something worse. "Playing" is a compound exposure, and its effect is defined only once the comparison is stated [@MagnussonEtAl2023Harmful], and in the mechanisms proposed to link games to mental health, playtime
+is at best a moderator [@ballouHowVideoGames2025b]. The limitation of this literature, which includes the authors' own
+studies, is therefore that it asks how much people play, when the question that matters for displacement is what that
+play replaces.
+
+For displacement to explain video game-related harm, three conditions have to hold. First, play has to take time from
+the activities in question, and the activities that displacement arguments name are sleep, exercise, and time with
+other people. Second, losing that time has to be followed by lower wellbeing. Third, the loss has to be worse because
+play is what fills the time. Simply put, if an evening of socialising with friends given up for watching television is
+as costly as one given up for playing video games, the cost belongs to the missing evening rather than to the games.
+All three conditions concern what happens on the days on which a person plays more, so comparisons between people
+cannot test them, a point made about television three decades ago [@MutzEtAl1993Reconsidering]. Comparisons between
+the days of the same person can. Still, a causal reading is supported only under assumptions, because whatever else
+varies from day to day can confound these comparisons [@rohrerTheseAreNot2021a].
+
+Within persons, the evidence on video games establishes none of the three conditions. Most studies of screens and wellbeing compare people
+rather than days and measure use by retrospective self-report, which agrees poorly with diaries and logs
+[@orbenScreensTeensPsychological2019; @parrySystematicReviewMetaanalysis2021]. Most importantly, they study one
+activity at a time. A study of play alone records how long a person played and not which activity gave up the time,
+so it averages over those activities in proportions that it cannot observe
+[@arnoldCausalInferencePerspective2020].
+
+Few studies have followed gaming through whole days at all. A time-diary study of adolescents compared the days of gamers and non-gamers over two diary days,
+without wellbeing outcomes, and found that gamers spent less time reading and doing homework and no less time with
+parents or friends or in sports, although among gamers more time playing without parents or friends was associated with less time spent with them in other activities [@cummingsRelationAdolescentVideo2007]. Further diary-based studies of adolescents
+found that screen time had a very small negative association with wellbeing [@orbenScreensTeensPsychological2019], and
+that time on social media was associated with more depressive symptoms and self-harm among girls and not among boys
+[@barthorpeSocialMediaScreen2020]. However, none of this work separates the loss of an activity from its replacement
+by play. That requires comparing wellbeing after an activity was given up for play with wellbeing after the same
+activity was given up for something else, which is the comparison that the third condition needs.
+
+Time use is zero-sum. A day is a composition of activities that fill a fixed 24 hours, and compositional data analysis
+relates reallocations of time between its parts to an outcome [@dumuidCompositionalDataAnalysis2020;
+@chastinCombinedEffectsTime2015; @pedisicIntegratingSleep2017; @dumuidCompositionalDataAnalysis2018;
+@dumuidCompositionalIsotemporalSubstitution2019]. Bayesian multilevel versions separate reallocations within persons from
+differences between persons in intensive longitudinal data [@leBayesianMultilevelCompositional2025]. Previous studies
+analysing the compositional structure of daily time use concern movement compositions, studying sleep, sedentary time,
+and physical activity, often measured by wearables [@leDailyProspectiveAssociations2026; @leAssociationsDailyComposition2025;
+@narayananDailyTimeuseCompositions2025]. So far, to our knowledge, no day-level compositional study of behaviour and
+wellbeing has measured the full range of daily activities, let alone video gaming as an individual category. One of
+these studies concluded that the social and contextual aspects of time use may shape wellbeing more than movement
+does, and asked whether the 24 hours before a survey predict how it is answered
+[@narayananDailyTimeuseCompositions2025].
+
+An activity diary differs from a movement composition in a way that matters for displacement. Sleep, sitting, and
+movement are part of every day, so a movement composition has few or no empty parts
+[@dumuidCompositionalDataAnalysis2018]. Work, exercise, and an evening with friends are not, and on most diary days
+several activities do not happen at all. Displacement can therefore take two forms. An activity can be cut short, or
+it can be left out of the day, and the two are different claims about a person's life. An hour of exercise skipped on
+one day in ten and six minutes shaved from every day's session give the same average loss of minutes.
+
+Analyses of minutes cannot tell these two forms apart, and the compositional methods in use cannot represent the second. They need every
+part to be present. Their developers separated a part that is truly absent from one that is too small to be measured,
+and proposed filling in a small value only for the second [@martin-fernandezDealingZerosMissing2003;
+@palarea-albaladejoZCompositionsPackageMultivariate2015]. Analyses of time use have nevertheless filled in the zeros of a diary in the
+same way, or merged activities until none is ever absent, while noting that this may not suit an activity that truly
+did not happen [@dumuidCompositionalDataAnalysis2021]. The first turns a day off into a few minutes of work, and the
+second removes the distinctions on which a question about displacement depends. A method that cannot represent an
+activity being left out cannot test half of what displacement claims, and the common solution can change the answer.
+
+We therefore describe each activity in two steps, whether it happened and, if it did, how long it lasted relative to
+the other activities of the same 24 hours. An activity being left out and an activity being cut short can then each be
+related to wellbeing, and nothing has to be assumed about an activity that did not happen. Predictors with many zeros
+are routinely handled in this way [@roystonModellingContinuousExposures2010; @lorenzModelingVariablesSpike2017;
+@dziakTwoPartPredictorsRegression2017], and we apply the idea to every part of a time-use composition.
+
+This study examines the three conditions in what is, to our knowledge, the largest dataset of repeated daily
+time-use diaries that record gaming (`r big(n_days)` diary days from `r big(n_pids)` US participants, covering 11
+activities and `r big(n_wb)` daily wellbeing measures). It addresses three research questions, one for each
+condition. First, on days with play, which activities lose time, and are they cut short or left out (RQ1)? Second, is
+wellbeing lower after an activity has given time to play, and does that depend on whether the activity was cut short
+or left out (RQ2)? Third, when an activity is left out, does it matter for wellbeing whether play or another activity
+takes its place (RQ3)?
+
+# Methods
+
+## Participants and procedure
+
+Participants were adults aged `r min(demo$age, na.rm = TRUE)` to `r max(demo$age, na.rm = TRUE)` in the United
+States who play video games, recruited through Prolific and PureProfile into the Open Play study, of which we
+analysed version 1.3.1 [@ballouOpenPlayLongitudinal2025]. For 30 consecutive days they received a daily survey at
+14:00 local time, open until 03:00, which began with the questionnaire items and ended with the time-use diary of the
+previous day. The study received ethical approval from the Social Sciences and Humanities Inter-Divisional Research
+Ethics Committee at the University of Oxford (OII_CIA_23_107), and all participants consented at the start of the
+study to their data being shared openly for reanalysis. Participants recruited through Prolific were paid at a rate
+of £12 per hour, £0.80 for each daily survey, with a £10 bonus for completing at least 24 of the 30 daily surveys.
+
+## Inclusion criteria and analysed samples
+
+A diary day was considered of good quality if it recorded sleep and personal care, had at least five activities, and
+had no more than 90 minutes unaccounted for. We included the good-quality diary days to which a daily survey of the
+same participant was linked. When a participant described the same day in two daily surveys, the first diary was kept.
+This left `r big(n_days)` diary days from `r big(n_pids)` participants (median `r median(days_pp)` days per person,
+interquartile range `r quantile(days_pp, .25)` to `r quantile(days_pp, .75)`). Participants were
+`r fmt(mean(demo$age, na.rm = TRUE))` years old on average (SD `r fmt(sd(demo$age, na.rm = TRUE))`). Of these
+participants, `r fmt(mean(demo$gender == "Man", na.rm = TRUE) * 100, 0)`% identified as men,
+`r fmt(mean(demo$gender == "Woman", na.rm = TRUE) * 100, 0)`% as women, and the remainder as non-binary or
+self-described.
+
+The research questions draw on different parts of these data (@tbla-samples). The first question concerns time alone
+and uses every included diary day. The other two relate wellbeing to the 24 hours before it, which requires a daily
+wellbeing measure, the measure of the day before, and the diaries of both days that the 24 hours span. These questions
+therefore use `r big(n_win)` daily surveys from `r big(p_win)` of the `r big(n_pids)` participants. Retention fell
+from `r fmt(ret$p[ret$wave == 1] * 100, 0)`% of the sample contributing on day 1 to
+`r fmt(ret$p[ret$wave == 30] * 100, 0)`% on day 30 (Appendix A).
+
+## Measures
+
+*Time-use diary.* Time use was recorded with the Light Online Time-Use Diary
+[@hakmanLOTUDLightOnline2025; @hakmanOTUDTutorial2026], which follows the online diary tradition of continuous,
+independently timed fields on a whole-day interface [@sullivanTIMEUSEDIARY; @foldesOTUD2026].
+In each daily survey participants gave a full account of the previous day from 04:00 to 04:00. They placed activities
+on a timeline by start and end time on a 10-minute grid and chose among 11 categories: Sleep, Personal Care, Household
+and Family Care, Work and Employment, Video Gaming, Other Digital Media Use, Offline Leisure & Social Life, Travel and
+Transportation, Exercise and Sports, Education, and Other. Participants who chose Other typed what they were doing.
+These descriptions, `r fmt(other_share, 1)`% of the recorded time, were coded manually into the ten named categories
+before any other step of the analysis, so that the analyses distinguish ten activities (Appendix A). At least 1,400 of the 1,440 minutes had to be covered. The
+diary has one timeline, so one activity was recorded at a time and secondary activities were not. Activity diaries
+agree closely with wearable cameras and accelerometers in aggregate [@gershunyTestingSelfReportTimeUse2020;
+@baumanShortHistoryTime2019].
+
+*Wellbeing.* Each daily survey measured two aspects of wellbeing, each with a single item answered on a slider from 0
+to 100. Affective valence was measured with the item "How are you feeling right now?", from *very bad* to *very good*
+[@killingsworthWanderingMindUnhappy2010; @vuorreAffectiveUpliftVideo2024]. Daily life satisfaction was measured with
+the daily version of the Cantril self-anchoring scale, which asks participants to rate the item "I was satisfied with
+my life today." from *strongly disagree* to *strongly agree* [@cantrilPatternHumanConcerns1965]. Higher scores mean
+higher wellbeing on both (panel D of @fig-data). Within persons the two measures correlated at *r* = `r nz(r_within)`, so
+their results are not independent of each other. Participants' means on the two items correlated between
+`r fmt(min(abs(validity$r)), 2)` and `r fmt(max(abs(validity$r)), 2)` in absolute value with their scores on
+established scales of wellbeing and depression in the biweekly surveys of the same study (Appendix A).
+
+*Stress.* Daily stressors were measured with an item adapted from the Daily Inventory of Stressful Events
+[@almeidaDailyInventoryStressful2002], "Did anything happen to you in the last 24 hours that most people would
+consider stressful?" (yes or no).
+
+*Type of day.* Participants described each day in answer to "Which best describes today for you?" (regular work day,
+regular day off, weekend, holiday, vacation day, or other). We compare regular work days with days without work (a
+regular day off, a weekend, a holiday, or a vacation day).
+
+## Reconstructing diary days
+
+The diary divides time into days that run from 04:00 to 04:00. This is the convention of time-use surveys
+[e.g., @AmericanTimeUse2025], but it splits the night into two. Nor do its days match the daily wellbeing measures.
+The two wellbeing items ask how participants feel at the moment of the daily survey and how satisfied they were with
+their life that day, whereas the diary completed right after it describes the day before. Each daily survey's own
+day is described only in the next day's diary, and because the surveys were completed in the afternoon or evening, a
+median of `r fmt(h_first, 1)` hours of that day still lay ahead. The diary days were therefore joined into one
+timeline per participant, and the analyses relate the wellbeing measures of each daily survey to the 24 hours that
+preceded it, its *window*, cut from that timeline (panel A of @fig-data). Consecutive daily surveys lay a median of
+`r fmt(median(wd$gap_h), 1)` hours apart, `r fmt(mean(abs(wd$gap_h - 24) <= 2) * 100, 0)`% of them within two hours
+of 24, so each window holds one evening, one night, and the day so far. Participants contributed a median of
+`r median(win_pp)` windows, and `r fmt(mean(wd$play > 0) * 100, 0)`% of the windows held play.
+
+```{r}
+#| label: fig-data
+#| fig-cap: "The data. (A) One participant's diary days: each row is a diary day from 04:00 to 04:00, coloured by activity. Dots mark the daily surveys at their local time, and the outline marks the 24 hours before one of them. (B) Share of diary days with play in each clock hour, on weekdays and weekends. (C) Mean minutes per diary day of each activity (points), with one standard deviation of participants' means to either side (lines, cut at zero). The column on the right gives the share of diary days on which the activity did not happen. (D) The two daily wellbeing measures on their 0 to 100 scales, over the 24-hour windows of the wellbeing analyses."
+#| fig-alt: !expr alt_data
+#| fig-height: 7.5
+#| fig-width: 7.5
+fig_data(d, episodes, win, tempo, comp, wd)
+```
+
+## Dealing with absent activities in compositional data
+
+Each window consists of 10 parts, video game play and the nine other activities, and several of them are often absent
+(panel C of @fig-data). In the median window `r median(zeros_win)` of the 10 were absent, and work was absent from
+`r fmt(absent[["work"]], 0)`% of windows, offline leisure and social time from `r fmt(absent[["offline_leisure"]], 0)`%,
+and exercise from `r fmt(absent[["exercise"]], 0)`%. Compositional data analysis describes a day by the log-ratios
+between its activities, and a log-ratio does not exist for an activity that took zero minutes
+[@martin-fernandezDealingZerosMissing2003]. We therefore describe each part in two steps. The first is its
+*presence*, whether it happened in the window at all. The second is its *amount*, which is defined only when the part
+happened. It is the length of the part relative to the other parts present in the same window, on a logarithmic scale
+(the log-ratio of its minutes to the geometric mean of the minutes of the parts present). An activity that is left out
+loses its presence, and an activity that is cut short loses part of its amount. Sleep happened in every window and personal care in nearly every one, so they have an
+amount only. Appendix A describes the windows and the absences in full.
+
+## Analytic approach
+
+Data were analysed in R version `r paste(R.version$major, R.version$minor, sep = ".")`
+[@rcoreteamLanguageEnvironmentStatistical2025]. Key packages included brms [@burknerBrmsPackageBayesian2017], which
+fits Bayesian multilevel models in Stan [@carpenterStanProbabilisticProgramming2017], and lme4 for linear mixed
+models [@batesFittingLinearMixedEffects2015]. RQ1 is answered from the diary days alone, and RQ2 and RQ3 from one
+Bayesian multilevel model per wellbeing measure. This model relates each daily wellbeing measure to the
+presence and amount of the 10 parts in the preceding 24 hours, comparing each person's windows with one another and
+adjusting for the previous day's measure [@leBayesianMultilevelCompositional2025]. Intervals are 95% credible
+intervals (CrI) for the Bayesian models and 95% confidence intervals (CI) otherwise.
+
+Because the 24 hours are fixed, more of one activity is always less of another, and a single coefficient of the model
+cannot be interpreted on its own. We therefore report *contrasts*. For every recorded window, the fitted model gives the
+expected wellbeing measure for the 24 hours as they were recorded and for the same 24 hours with a stated change,
+for example 30 minutes less offline leisure and 30 minutes more play. A contrast is the difference between the two,
+averaged over the windows in which the change is possible and over participants with equal weight, using the model's
+coefficients for the average participant. Contrasts are thus predictions of the model that was fitted to what
+participants recorded. No data are simulated, and no group of
+participants is compared with another. Every contrast states which activity gives the time and which receives it
+[@arnoldCausalInferencePerspective2020].
+
+*RQ1.* Linear mixed models compared each person's days with play to their own days without, and gave the minutes that
+each of the nine other activities lost, split into minutes lost because the activity was left out of the day and
+minutes lost because it was cut short. We repeated this within regular work days and within days without work.
+Because a night can be delayed as well as shortened, we also related the start, the end, and the length of each night
+to the hours of play that preceded it, between the previous daily survey and the start of sleep.
+
+*RQ2.* An activity is *cut short* when minutes move from it into play while it still takes place, and *left out*
+when it does not happen and play takes its time. We computed the first for
+all nine activities and the second for the seven that were not part of nearly every window. Any number of minutes can
+be moved. We report 30 minutes, the amount used in compositional studies of daily movement
+[@leAssociationsDailyComposition2025; @leDailyProspectiveAssociations2026] and one that
+`r fmt(min(main(cuts)$share[main(cuts)$moved == 30]) * 100, 0)`% or more of the windows holding both play and the
+activity could give, and we computed the contrast for durations from 5 minutes to two hours.
+
+*RQ3.* When an activity is left out, something else fills its time. We computed the left-out contrast twice for the
+same windows, once with play taking the time and once with another activity taking it, and report the difference
+between the two. Both remove the same activity from the same 24 hours, so
+their difference shows what the replacement contributes. A positive value means that wellbeing was higher when play
+filled the time than when the other activity did.
+
+All of these estimates are within-person associations. They support a causal reading only if nothing left out of the
+model causes both the activities and the wellbeing measure that follows, if mood during the 24 hours did not change
+what people did next, and if the diary is accurate [@rohrerTheseAreNot2021a]. Five robustness checks probe the first
+two assumptions, the treatment of absent activities, and the form of the model (Appendix C). Each wellbeing measure has 9 cut-short contrasts at each duration, 7 left-out contrasts, and
+`r n_repl` replacement comparisons, and the intervals are not adjusted for their number. Appendix B gives the model
+and the contrasts in full.
+
+# Results
+
+## RQ1: What gives way to play?
+
+```{r}
+#| label: fig-gives-way
+#| fig-cap: "What gives way to play (RQ1): where the additional minutes of play on a day with play came from, against the same person's day without play. The figure is read from left to right. The block on the left is video game play. Each stream leads to an activity that gave up time, from the activity that gave up the most to the one that gave up the least, and is as thick as the minutes given up, which stand beside the name of the activity. To the right of the activities, each stream divides into the minutes lost because the activity was cut short and, in a lighter shade, the minutes lost because it was left out of the day. Minutes are rounded. Sleep and personal care happen every day and can only be cut short, and an activity whose estimate of the minutes lost by being left out is not a loss has its whole loss drawn as cut short."
+#| fig-alt: !expr alt_gives_way
+#| fig-height: 4.8
+#| fig-width: 7.5
+fig_gives_way(pt)
+```
+
+Play was part of `r fmt(mean(d$gaming > 0) * 100, 0)`% of diary days, most often in the evening (panel B of
+@fig-data), and a day with play held `r round(acc("gaming")$est)` more minutes of play than the same person's day
+without. @fig-gives-way shows where those minutes
+came from and is read from left to right. The block on the left stands for the additional minutes of play. It divides
+into one stream for each of the other activities, and the thickness of a stream is the number of minutes that the
+activity gave up, so the streams run from the largest source of time at the top to the smallest at the bottom. Every
+other activity had fewer minutes on a day with play, although the interval for exercise included zero. The largest share came from other digital media,
+followed by offline leisure and social time, work, sleep, and travel (@tblb-daytype gives each estimate with its
+interval). Exercise was almost unchanged (`r cin(acc("exercise"), u = " minutes")`).
+
+Activities gave way in two forms, and the right half of @fig-gives-way divides each stream between them. An activity
+was cut short when it still took place on a day with play, for fewer minutes, and it was left out when it did not take
+place on that day at all. About two thirds of the minutes (`r round(how_min("Cut short"))` of
+`r round(acc("gaming")$est)`) came from activities that were cut short, and one third (`r round(how_min("Left out"))`)
+from activities that were left out of the day. These totals are the two blocks on the right of the figure, and the
+part of a stream that reaches each block shows the form in which that activity gave way. Other digital media were almost always cut short:
+`r fmt(100 - left_share("other_digital"), 0)`% of their lost minutes came from days on which they were still used, and
+they were only `r fmt(-frm("other_digital", "dp")$est * 100, 1)` percentage points less likely to be used at all.
+Work was mostly left out (`r fmt(left_share("work"), 0)`% of its lost minutes), because days with play were more
+often days without work (`r fmt(free_play, 0)`% against `r fmt(free_noplay, 0)`% of days without play). Within regular
+work days and within days without work, the difference in work was about half as large
+(`r fmt(ptk("work", "work day")$est, 1)` and `r fmt(ptk("work", "day without work")$est, 1)` minutes), and other digital media and
+offline leisure remained the main sources (@tblb-daytype). Offline leisure and social time was both left out and cut
+short. On a day with play it was `r fmt(-frm("offline_leisure", "dp")$est * 100, 1)` percentage points less likely to
+happen at all (95% CI `r iv(-frm("offline_leisure", "dp")$hi * 100, -frm("offline_leisure", "dp")$lo * 100, 1)`), and
+`r round(-frm("offline_leisure", "dm")$est)` minutes shorter when it did (95% CI
+`r iv(-frm("offline_leisure", "dm")$hi, -frm("offline_leisure", "dm")$lo, 0)`). Exercise was no less likely to happen
+on a day with play (`r fmt(frm("exercise", "dp")$est * 100, 1)` percentage points more likely, 95% CI
+`r iv(frm("exercise", "dp")$lo * 100, frm("exercise", "dp")$hi * 100, 1)`), and a session was
+`r fmt(-frm("exercise", "dm")$est, 1)` minutes shorter (95% CI
+`r iv(-frm("exercise", "dm")$hi, -frm("exercise", "dm")$lo, 1)`), which together left its total almost unchanged.
+
+Sleep was delayed more than it was shortened (@tblb-nights). Over `r big(nrow(nd))` nights of
+`r n_distinct(nd$pid)` participants, each further hour of play before the night was associated with sleep beginning
+`r fmt(ngt("onset")$est, 1)` minutes later and ending `r fmt(ngt("wake")$est, 1)` minutes later, so that the night
+was `r fmt(-ngt("length")$est, 1)` minutes shorter. About half of the delay was thus recovered by waking later. Nights before a work day and nights before
+a day without work did not differ reliably in this (difference in the length of the night:
+`r cin(ngt("length", "difference"), u = " minutes per hour of play")`). Play cannot continue after sleep has begun, and a
+late night also makes room for more play, so these associations are likely to overstate the delay that play causes.
+
+## RQ2: Is wellbeing lower after an activity was cut short or left out for play?
+
+```{r}
+#| label: fig-presence-amount
+#| fig-cap: "Wellbeing after an activity was cut short or left out for play (RQ2). Posterior distributions of within-person contrasts for affect and life satisfaction, in points on the 0 to 100 scales, with posterior means (points), 66% intervals (thick lines), and 95% intervals (thin lines). The dashed line marks no difference. (A) Thirty minutes move into play from an activity that still takes place. (B) The activity is left out of the 24 hours and play takes its time, which is the activity's whole duration (Table B4). The two panels have different horizontal scales. Sleep and personal care were part of nearly every window and have no left-out contrast."
+#| fig-alt: !expr alt_presence
+#| fig-height: 5.6
+#| fig-width: 7.5
+fig_presence_amount(draws)
+```
+
+The wellbeing model used the `r big(n_win)` windows of `r big(p_win)` participants, and all fits converged
+(@tblb-diagnostics). Within persons, the standard deviation of affect was `r fmt(anc("within-person SD")$est, 1)` points and
+that of life satisfaction `r fmt(anc("within-person SD", "life_sat")$est, 1)` (@tbla-anchors).
+
+Cutting an activity short for play was not associated with lower wellbeing for any of the nine activities (panel A of
+@fig-presence-amount). When 30 minutes had moved into play from sleep, the contrast was `r fmt(cutc("sleep")$est, 2)` points for affect
+(`r crv(cutc("sleep"))`) and `r fmt(cutc("sleep", "lifesat")$est, 2)` for life satisfaction
+(`r crv(cutc("sleep", "lifesat"))`). Wellbeing was higher when the 30 minutes had come from other digital media
+(affect: `r cri(cutc("other_digital"))`; life satisfaction: `r cri(cutc("other_digital", "lifesat"))`) or from work
+(affect: `r cri(cutc("work"))`; life satisfaction: `r cri(cutc("work", "lifesat"))`). Life satisfaction was also
+higher when they had come from personal care (`r cri(cutc("personal_care", "lifesat"))`), whereas the interval for
+affect included zero.
+
+The contrasts grew with the minutes moved, somewhat less than in proportion (@fig-minutes). One hour from other digital media corresponded to
+`r fmt(cutc("other_digital", m = 60)$est, 2)` points of affect, whereas one hour from sleep left the contrast at `r fmt(cutc("sleep", m = 60)$est, 2)` points (`r crv(cutc("sleep", m = 60))`),
+an interval that excludes a loss of more than a quarter of a point. To place these
+estimates in context, a stressful event in the same 24 hours was associated with a difference in affect of
+`r fmt(anc("stress")$est, 1)` points, and a regular day off, against a regular work day, with a difference of
+`r fmt(anc("day off")$est, 1)` points [@anvariNotAllEffects2023].
+
+```{r}
+#| label: fig-minutes
+#| fig-cap: "The cut-short contrast by the number of minutes moved into play (RQ2). Posterior means (lines) with 66% and 95% credible intervals (darker and lighter bands) of the within-person difference in affect and life satisfaction when 5 to 60 minutes move into play from an activity that still takes place, in points on the 0 to 100 scales. The dotted line marks the 30 minutes of Figure 3, and the dashed line no difference. Each point of a line is averaged over the windows that can give that many minutes, so for every activity but sleep the right end of a line rests on fewer windows than the left. The curvature of the lines follows from the logarithmic form of the model."
+#| fig-alt: !expr alt_minutes
+#| fig-height: 6.4
+#| fig-width: 7.5
+fig_minutes(cuts)
+```
+
+For offline leisure and for exercise, whether the activity took place at all was associated with larger differences
+than how long it lasted (panel B of @fig-presence-amount). When offline leisure and social time was left out of the 24
+hours and play took its time (a mean of `r round(lft("offline_leisure")$minutes)` minutes;
+`r lft("offline_leisure")$n_pids` participants, `r big(lft("offline_leisure")$n_windows)` windows), affect was lower
+(`r cri(lft("offline_leisure"))`) and so was life satisfaction (`r cri(lft("offline_leisure", f = "lifesat"))`).
+Cutting it short by two hours, a similar amount of time, was associated with differences that did not exclude zero
+(affect: `r cri(cutc("offline_leisure", m = 120))`; life satisfaction: `r cri(cutc("offline_leisure", "lifesat", 120))`),
+although the two contrasts rest on different windows, all those that held offline leisure and those in which it lasted
+more than two hours. Exercise left out showed the same for affect (`r cri(lft("exercise"))`;
+`r lft("exercise")$n_pids` participants) and less clearly for life satisfaction (`r fmt(lft("exercise", f = "lifesat")$est, 2)`; @tblb-contrasts).
+
+One absence was associated with higher wellbeing. Life satisfaction was higher after 24 hours without work, with
+play in its place (`r cri(lft("work", f = "lifesat"))`). This is better read as a marker of the kind of day than as an
+activity given up, because a window without work is a day off as the diary records it. Leaving out other digital media, household and family
+care, travel, or education was not associated with a clear difference. Other digital media thus showed the reverse of
+offline leisure. How long they lasted was associated with wellbeing, and whether they were used at all was not.
+
+## RQ3: Does it matter that play took the time?
+
+```{r}
+#| label: fig-replacements
+#| fig-cap: "Play as the replacement of an activity that was left out (RQ3). For offline leisure and social time left out (left) and exercise left out (right), posterior distributions of expected wellbeing when play took the time minus expected wellbeing when the activity named on the left took it, in the same windows, in points on the 0 to 100 scales (posterior means, 66% and 95% intervals). Positive values mean higher wellbeing with play as the replacement. A row is empty for the activity that was left out and where fewer than 50 participants could contribute. The comparisons are those of the model, in which the difference that an absence makes does not depend on the replacement; Table C5 gives them with that form relaxed. Figure B2 shows every activity left out."
+#| fig-alt: !expr alt_replacements
+#| fig-height: 5
+#| fig-width: 7.5
+fig_replacements(draws, repl)
+```
+
+In no comparison was wellbeing reliably lower when play, rather than another activity, took the place of an activity
+that was left out (@fig-replacements). When offline leisure and social time was left out, wellbeing was higher for
+both measures when play took its time than when other digital media or work did, and life satisfaction was also
+higher than when personal care took the time (estimates in @tblc-additive). Wellbeing did not differ reliably when sleep, household and family care, travel, education, or exercise
+took the time instead of play.
+
+A similar ordering appeared whichever activity was left out (@figb-matrix). This follows from the form of the model,
+in which the term for an activity's presence is the same whatever replaces the activity, so that each comparison
+reflects how the amounts of play and of the other activity relate to wellbeing. The advantage of play over other digital media
+and work is thus the cut-short contrast of RQ2 at a larger number of minutes, and it did not hold when this form was
+relaxed (@tblc-additive).
+
+Lower wellbeing after 24 hours without offline leisure and social time was therefore not specific to play. For affect
+it appeared with every replacement, from `r fmt(max((shown(lefts) |> filter(fit == "affect", activity == "offline_leisure"))$est), 1)`
+to `r fmt(min((shown(lefts) |> filter(fit == "affect", activity == "offline_leisure"))$est), 1)` points
+(@tblb-left), and it was among the smallest when play was the replacement.
+
+## Robustness checks
+
+Five robustness checks are reported in Appendix C. The results held when the model was refitted with the daily stress
+item and on the daily surveys completed 22 to 26 hours after the previous one. No activity cut short for play was
+associated with lower wellbeing, other digital media and work cut short stayed above zero, and offline leisure left
+out stayed below zero, as did exercise left out for affect (@tblc-checks). With the stress item, the contrasts that
+involve personal care included zero for life satisfaction. In the reverse direction, higher affect was followed by
+more play and more often by exercise, and higher life satisfaction by more offline leisure and social time
+(@tblc-reverse). The conventional compositional model, with zeros replaced by a constant, predicted the daily
+measures as well as the wellbeing model, but its contrasts depended on the constant (@tblc-zeros). That no activity
+cut short for play was associated with lower wellbeing therefore depends on estimating presence and amount apart.
+When the presence of each activity was allowed to count differently with play, play no longer differed reliably from
+other digital media or work as the replacement of offline leisure (@tblc-additive).
+
+# Discussion
+
+Everything people do takes time, and playing video games is no exception. In our study, a day with play held about
+three more hours of play than the same person's day without, and this time came mostly from other digital media and
+from offline leisure and social time, with smaller amounts from work and sleep and almost none from exercise (RQ1).
+Thirty days of time-use diaries thus support the first condition of the displacement account, that play takes time
+from sleep, exercise, and other people, only in part. They support the second, that losing this time is followed by
+lower wellbeing, only when an activity was left out altogether (RQ2). For the third, that the loss is worse because
+play fills it, we found no support (RQ3).
+
+## Play takes time from other media first
+
+Most of the time that play took came from other screens, which were used for less time rather than not at all. This
+is what the oldest work on displacement would predict. When television arrived, it took its time mostly from the media
+closest to it in function, radio and the cinema, while its effect on other activities was modest
+[@MutzEtAl1993Reconsidering], and activities that differ in function from a new medium tended to remain unaffected
+[@neumanDisplacementEffectAssessing1988]. A recent review drew the same line for games, between the displacement of
+domains that matter for health and the benign displacement of other leisure, and called for time-use diaries to tell
+the two apart [@ballouHowVideoGames2025b]. Exercise, the activity furthest from play in function, lost almost no
+time, as in an earlier diary study in which adolescent players spent no less time in sports than non-players, and
+among boys each hour of weekend play was associated with 8 minutes less sport [@cummingsRelationAdolescentVideo2007].
+
+Asked what they would have done had they not played, Open Play participants
+most often named other digital media, in a study that called for time-use data to test displacement more rigorously
+[@ballouAllBANGLittle2026a], and in the present diaries other digital media gave up the most time to play (RQ1). This pattern offers one potential reason why hours of
+play have predicted wellbeing so poorly [@vuorreTimeSpentPlaying2022; @ballouRegisteredReportEvidence2024;
+@larrieuHowGamingMotives2023; @ballouPerceivedValueVideo2025]. If an hour of play is mostly an hour not spent on
+other screens, more play need not mean much less of the activities on which research has shown wellbeing to depend,
+such as exercise and sleep.
+
+Sleep was delayed more than it was lost. Each hour of play before the night was associated with sleep beginning about
+a quarter of an hour later, and half of that delay was recovered the next morning by waking up later. In a
+cross-sectional survey of adults the wake-up time moved even more, with each daily hour of gaming associated with a
+bedtime 7 minutes later and a rise time 14 minutes later, and its authors suggested that adults make up for later
+nights by shifting their sleep [@exelmansSleepQualityNegatively2015]. Adolescents, whose mornings are fixed by school, may lose more. Secondary-school
+pupils who played more went to bed later on all days, rose later only at the weekend and earlier on weekdays, and
+spent less time in bed on weekdays [@vandenbulckTelevisionViewingComputer2004]. Our data hold no adolescents. Among
+the adults studied here, the night was shortened about as much before a work day as before a day without work, so a
+fixed morning did not visibly add to the loss. For these adults, the claim that play takes sleep amounts to about
+`r round(-ngt("length")$est)` minutes for each hour of play.
+
+The exception is offline leisure and social time, which gave up almost as much time as other screens and was less
+likely to happen at all on a day with play. Time diaries showed the same for the internet two decades ago, when
+people who spent an hour online at home spent almost half an hour less with family [@nieHillygusTimeDiary2002]. For
+games, adolescent players spent no less time with friends than non-players, although among players each hour of play
+without friends was associated with 15 to 42 minutes less with friends in other activities
+[@cummingsRelationAdolescentVideo2007]. Here the loss appears between a person's own days. Of the three activities
+that displacement arguments name, this is the one that gives up the most time on days with play. These differences
+between a person's own days do not show that play caused them, because an evening without plans leaves room for play
+and for a later night alike.
+
+## Cutting an activity short for play was not associated with lower wellbeing
+
+Cutting sleep, exercise, or offline leisure short for play was not associated with lower wellbeing, nor was cutting
+any other activity short, and for sleep the estimates exclude a loss of more than a quarter of a point even when one
+hour moved into play. Compositional studies of daily movement reported similar results. Within persons, moving half
+an hour between sleep, sedentary time, and physical activity has corresponded to differences in affect of about one
+point on a 0 to 100 scale at most, on the same day and not on the next [@leAssociationsDailyComposition2025]. It has
+shown no detectable association with affect or life satisfaction in a second sample
+[@narayananDailyTimeuseCompositions2025], and no association between sleep and affect on the next day in a third
+[@leDailyProspectiveAssociations2026]. The small differences observed in our study are therefore not uncommon in the
+literature. In the experience-sampling study of @killingsworthWanderingMindUnhappy2010, which introduced the affect
+item used here, what people were doing explained 4.6% of the within-person variance in how they felt.
+
+Time that moved into play from other digital media or from work was associated with higher wellbeing, by about a
+third of a point for half an hour and about one point for two hours. The direction agrees with the two kinds of
+evidence that come closest to an effect of play. In a natural experiment, winning a lottery for the chance to buy a
+console was followed by higher life satisfaction and lower distress [@egamiCausalEffectVideo2024a], and within
+sessions players' mood rose slightly in the first minutes of play [@vuorreAffectiveUpliftVideo2024]. Our estimate
+also has a second reading. People played more after they had felt well and used other digital media less after a
+day they had been satisfied with, so the days on which people choose play over other screens may be better days to
+begin with. Under either reading, the association runs opposite to what a displacement account assumes for play.
+
+A third reading is that an event changed both what people did and how they felt. Three of the events that adult
+players named as changing both their play and their wellbeing, illness that left them tired, pressure at work that cut
+into their leisure, and strain in their relationships, went with less logged play and lower wellbeing in the same two
+weeks [@ballouBreakupsLethargyPlayer2026]. Such events make more play look better than play made it. In our diaries,
+participants played about `r fmt(-smn("play")$est, 0)` minutes less in the 24 hours in which they reported a stressful
+event (Appendix C).
+Personal care may be more exposed to such events than other activities, because the diary records much of what people
+do when they are unwell there: resting, and the visits to a doctor or a hospital, the illnesses, and the emotional
+states that participants described in their own words. With the stress item, its contrast for life satisfaction lost
+more than a third of its size and that of other digital media and work less than a fifth, although the windows with a
+stressful event did not hold reliably more personal care. A single question will also miss many of the events that
+players named, so the associations of play with higher wellbeing may owe more to such events than this check shows.
+
+## Lower wellbeing was associated with the missing activity, not with play as its replacement
+
+Lower wellbeing was associated with offline leisure and social time being left out of the 24 hours altogether. Affect
+was about one and a half points lower when play took its time, a difference of the same order as that between a
+regular work day and a day off, and the same held for exercise in affect. For these two activities, what matters
+from one day to the next appears to be whether they happen more than how long they last.
+
+We found no evidence that this difference is larger when play fills the time (RQ3). In the model it appeared with
+every replacement, and wellbeing was lower still with most replacements other than play. Play was associated with higher
+wellbeing than other digital media or work as the replacement, but this advantage rests on the additive form of the
+model and did not hold when the difference that an absence makes was allowed to depend on play. In that analysis play
+did not differ reliably from any other replacement of offline leisure, with intervals that leave room for
+differences of about a point in either direction. The comparison nevertheless gives content to the argument that the
+effect of play is undefined until the alternative is named [@MagnussonEtAl2023Harmful;
+@arnoldCausalInferencePerspective2020]. It gives an estimate for each alternative, and for none of them did the
+estimate show play to be the more costly replacement of offline leisure or of exercise. Both contrasts of a
+comparison remove the same activity, so the comparison does not depend on what makes a day one without offline
+leisure, although whatever decides where the freed minutes go can still confound it.
+
+Still, the absence itself cannot be established as the cause. A day on which offline leisure or exercise is left out
+may be a day that was already going badly for reasons that neither the previous day's measure nor the stress item
+captures, such as illness or a change of plans. The association also ran from wellbeing to the activity, for
+offline leisure after higher life satisfaction and for exercise after higher affect. A sensitivity analysis
+[@cinelliMakingSenseSensitivity2020] shows that stressful events, as measured here, are too weakly related to whether
+offline leisure happened to account for the association (Appendix C). Illness or a change of plans may be tied to offline leisure far
+more closely, and the data cannot rule them out.
+
+## Implications
+
+For research on games and wellbeing, the unit of analysis should be the exchange of time and not the hour of play.
+The first long-term studies of internet use ended on the same point two decades ago, that what matters may be what
+people give up for their time online, and on the admission that no study, their own included, could tell
+[@krautInternetParadoxRevisited2002]. Our results indicate that the same hour of playtime can be followed by higher
+wellbeing when it comes from other screens and by lower wellbeing when it happens on a day without offline leisure.
+A study that records only playtime cannot make this distinction and will therefore average over the two. Diaries of
+the whole day can separate them, provided that the analysis keeps apart an activity that was cut short from one that
+did not happen.
+
+The same holds for advice about gaming, if these associations reflect effects and are confirmed in new data. A limit
+on hours then aims at the wrong quantity, because what goes with higher wellbeing is that offline leisure and exercise
+still take place, and play that takes its time from other screens was not associated with lower wellbeing. A rule
+that counts hours treats an evening of play in place of television the same as an evening of play in place of friends
+or exercise, and only the second was associated with lower wellbeing in our data. Policymakers, and parents if the
+pattern holds for adolescents, should therefore ask first what play replaces, and count its hours second.
+
+## Limitations and future research
+
+First, the contrasts are within-person associations from observational data, and their causal reading rests on
+assumptions that the checks probe and cannot establish. Experiments that set what fills an evening, for example by
+scheduling exercise or time with friends on some days and not on others, could test whether the absence of an
+activity itself lowers wellbeing.
+
+Second, each window draws on two diaries, and its hours before 04:00 were recorded minutes after the wellbeing items,
+so mood at the survey may have coloured how those hours were recalled. Future studies could collect the diary of a
+day before that day's wellbeing measure, or record part of the day with logged play and wearable sensors.
+
+Third, the diary records one activity at a time in broad categories. Offline leisure and social life joins time with
+friends to other offline leisure, and other digital media join television to social media, so the replacements
+compared here are classes of activities. The activities that participants described in their own words were assigned
+to these categories by one coder. This breadth follows from the
+limited time that participants can give to a survey on each of 30 days. The light diary used here took about two
+minutes to complete. Fuller instruments such as the Open Time Use Diary (O-TUD) record finer activities on several
+timelines, including secondary activities, location, and who else was present, and take about half an hour for one
+day [@foldesOTUD2026].
+Studies with fewer diary days per person could use them to ask whether it is the company, the activity, or the screen
+that matters.
+
+Fourth, the combination of presence terms with log-ratios among the parts present is, to our knowledge, new for a
+time-use composition. It was needed to distinguish an activity that was cut short from one that was left out, and the
+conventional replacement of zeros gave an answer that depended on the constant chosen, although it predicted the
+daily measures as well. The model is also additive
+in its presence terms, and the comparison of replacements depended on that form. Simulations have shown that
+the accuracy of an estimated reallocation depends on how closely the form of the model matches the process that
+generated the data, and more so for larger reallocations [@tomovaComparisonMethodsAnalysing2025]. Leaving an activity
+out is the largest reallocation there is. In
+the refit that relaxed the form, the intervals of these comparisons were wide, although `r lft("offline_leisure")$n_pids`
+participants had windows with offline leisure and with play. Simulation studies should establish how the approach behaves when the presence and the amount of an
+activity are related, and studies with more days per person could estimate how the difference that an absence makes
+varies with what replaces the activity.
+
+Fifth, participants are adults in the United States who play video games, and the wellbeing analyses rest on the
+`r big(p_win)` of `r big(n_pids)` participants who completed surveys and diaries on consecutive days, with retention
+falling to `r fmt(ret$p[ret$wave == 30] * 100, 0)`% by day 30 [@tebraakRepresentativenessOnlineTime2020]. Adolescents,
+whose days are less their own and for whom displacement is most often feared, may differ, and diary studies of their
+days are a necessary next step.
+
+Sixth, the study was not preregistered and the number of contrasts is large, so its analyses are exploratory. Its
+main patterns should be tested as preregistered hypotheses in new data.
+
+Displacement has long been the standing explanation for why screen time should harm wellbeing. In 30 days of diaries,
+play took its time mostly from other screens. Lower wellbeing was associated with the activities that were left out
+of a day, offline leisure and social time and, for affect, exercise, and we found no evidence that it was lower still
+when play replaced them. To understand what games do to wellbeing, research has to look beyond hours of play and
+place play in the day and the life of the person who plays.
+
+# Data and code availability
+
+The Open Play dataset (version 1.3.1) is openly available on Zenodo at <https://doi.org/10.5281/zenodo.24477397>,
+released under a CC0 licence with a supplemental no-reidentification clause [@ballouOpenPlayLongitudinal2025]. All
+analysis code is available at <https://github.com/Thomhak/when-people-play>: the document that prepares the diary and
+the daily surveys, with the coding of the descriptions typed for Other, and this document, which fits every model and
+computes every number in the text. The fitted models are archived on Zenodo at
+<https://doi.org/10.5281/zenodo.24820394>.
+
+# Funding
+
+This research was supported by the UK Economic and Social Research Council (ES/W012626/1 and ES/Y010736/1). AKP was
+supported by the Huo Family Foundation.
+
+# Author contributions
+
+Conceptualization: TH, TF, MV\
+Data curation: TH, TF\
+Formal analysis: TH, MV\
+Funding acquisition: AKP, MV\
+Methodology: TH, MV\
+Project administration: TH\
+Software: TH, TF\
+Supervision: MV, AKP\
+Validation: TH, MV\
+Visualization: TH\
+Writing – original draft: TH\
+Writing – review & editing: TH, MV, TF, AKP
+
+# AI use disclosure
+
+The authors used Claude Opus 5.5 and Fable 5.2 (Anthropic) in Claude Code during the preparation of this article.
+Under the first author's direction, the tool assisted in the writing and checking of analysis code in R and Quarto,
+revised passages of the manuscript, and reviewed drafts for errors and inconsistencies. The authors reviewed, tested,
+and edited all code and text output by the models. Every reported number is computed from the data by the public
+analysis code. No figure was produced by an AI image tool. The tool processed only the openly available, de-identified
+Open Play data. The authors take full responsibility for the content of this article.
+
+# Conflicts of interest
+
+The authors declare no competing financial, intellectual, or institutional interests relevant to this research. The
+disclosures below are provided in the interest of full transparency.
+
+All members of the research team have worked on scientific projects funded by government and charitable grants that
+used data from tech companies provided under a data-sharing agreement. No authors have received funding or
+compensation from the tech companies or other industries connected to the work presented here. Data-sharing partners
+had no role in the design, analysis, or publication of results.
+
+MV has provided in-kind consultations and served as a nonpaid panel member for Meta and K-Games. AKP has served in
+advisory or expert roles for the Sync Digital Wellbeing Program (2022–2024), the Google Expert Advisory on Youth and
+Technology (2025), the OpenAI Expert Council on Well-Being and AI (2025), and UK Department for Science, Innovation and
+Technology–funded research on children's smartphone and social media use (University of Cambridge, 2025). He is a
+member of the UK Department for Culture, Media & Sport College of Experts. Any industry fees are directly donated to
+charity, and his research is conducted in accordance with University of Oxford academic integrity policies.
+
+# References
+
+::: {#refs}
+:::
+
+```{=typst}
+// tables in the appendices may break across pages; a caption stays with the table that follows it
+#show figure.where(kind: "quarto-float-tbla"): set block(breakable: true)
+#show figure.where(kind: "quarto-float-tblb"): set block(breakable: true)
+#show figure.where(kind: "quarto-float-tblc"): set block(breakable: true)
+#show figure.caption: set block(sticky: true)
+```
+
+# Appendix A: Data and measures
+
+## Samples and attrition
+
+We analysed Open Play version 1.3.1. Besides the criteria in the Methods, a diary day was excluded if its activities
+summed to more than 1,500 minutes. We excluded the `r n_uk` participants of a soft launch in the United Kingdom and
+kept the `r n_unqual` participants who completed the daily surveys without meeting the dataset's criterion of recent
+telemetry at intake, because the analyses of the diary do not require linked gaming accounts (@tbla-samples).
+
+::: {#tbla-samples}
+```{r}
+#| label: appx-samples
+tibble::tribble(
+  ~group, ~Analysis, ~Unit, ~n, ~people, ~`What it requires`,
+  "RQ1: what gives way to play", "All included days", "Diary days", n_days, n_pids, "A good-quality diary day with a linked daily survey",
+  "RQ1: what gives way to play", "Regular work days", "Diary days", ptk("work", "work day")$n_days, ptk("work", "work day")$n_pids, "The type of day, from that day's survey",
+  "RQ1: what gives way to play", "Days without work", "Diary days", ptk("work", "day without work")$n_days, ptk("work", "day without work")$n_pids, "The type of day, from that day's survey",
+  "RQ1: what gives way to play", "Nights and the play before them", "Nights", nrow(nd), n_distinct(nd$pid), "A window whose night began after the window did",
+  "RQ2 and RQ3: wellbeing after the 24 hours", "The wellbeing model", "Windows", n_win, p_win, "A daily wellbeing measure, the measure of the day before, and the diaries of both days that the 24 hours span",
+  "Robustness checks of the wellbeing model", "With the stress item", "Windows", dg("affect_stress")$n, dg("affect_stress")$n_pids, "An answer to the stress item",
+  "Robustness checks of the wellbeing model", "Surveys 22 to 26 hours apart", "Windows", dg("affect_near24")$n, dg("affect_near24")$n_pids, "A daily survey 22 to 26 hours after the previous one",
+  "Robustness checks of the wellbeing model", "Reverse direction", "Windows", rvs("play")$n, rvs("play")$n_pids, "A further window after the daily survey",
+  "Robustness checks of the wellbeing model", "Zero replacement; additive form relaxed", "Windows", n_win, p_win, "As the wellbeing model") |>
+  (\(x) x |> transmute(Analysis, Unit, N = big(n), Participants = big(people), `What it requires`) |>
+     tt_grouped(x$group, width = c(.24, .13, .09, .13, .41), notes = "RQ: research question. A window is the 24 hours before a daily survey.") |>
+     style_tt(j = 3:4, align = "c"))()
+```
+
+The data behind each analysis
+:::
+
+The wellbeing model uses the windows of participants who completed surveys on consecutive days. Its
+`r big(cmpv("n"))` participants resembled the `r cmpv("n", FALSE)` others in age (a mean of `r fmt(cmpv("age"))`
+against `r fmt(cmpv("age", FALSE))` years), gender (`r fmt(cmpv("men"), 0)`% against `r fmt(cmpv("men", FALSE), 0)`%
+men), the share of diary days with play (`r fmt(cmpv("play"), 0)`% against `r fmt(cmpv("play", FALSE), 0)`%), and
+mean affect (`r fmt(cmpv("affect"))` against `r fmt(cmpv("affect", FALSE))`), and took part more, with a median of
+`r cmpv("days")` included diary days against `r cmpv("days", FALSE)`. In a logistic regression with age, gender, and
+the study day, whether a participant contributed a day depended little on their last observed affect (odds ratio
+`r fmt(att_or, 2)` per SD, *p* = `r nz(att_p)`). This is consistent with the model's assumption that whether a
+wellbeing measure is observed does not depend on the value it would have had, but cannot establish it.
+
+## The daily wellbeing items
+
+@tbla-validity gives the correlations of each participant's mean on the two daily items with their mean on three
+scales of the biweekly surveys: the seven-item short form of the Warwick-Edinburgh Mental Wellbeing Scale
+[@tennantWarwickEdinburghMentalWellbeing2007], the PROMIS depression short form 8a [@pilkonisItemBanksMeasuring2011],
+and the Cantril ladder [@cantrilPatternHumanConcerns1965]. The two daily items correlated at *r* = `r nz(r_person)`
+between persons and at *r* = `r nz(r_within)` within persons, so they are better read as two views of one evaluation
+of the day than as independent outcomes. @tbla-anchors gives what one point on each item corresponds to.
+
+::: {#tbla-validity}
+```{r}
+#| label: appx-validity
+validity |> mutate(r = ci(r, lo, hi), daily = unname(OUTCOME_LAB[daily])) |> select(criterion, daily, r) |>
+  pivot_wider(names_from = daily, values_from = r) |> rename(`Biweekly scale` = criterion) |>
+  tt_plain(width = c(.4, .3, .3), notes = "Pearson correlations with 95% confidence intervals in brackets, between each participant's mean on the daily item over the modelled windows and their mean on the scale over the biweekly surveys.") |>
+  style_tt(j = 2:3, align = "c")
+```
+
+Correlations of the two daily wellbeing items with established scales
+:::
+
+::: {#tbla-anchors}
+```{r}
+#| label: appx-anchors
+anch |> arrange(match(outcome, c("affect", "life_sat")), match(anchor, c("within-person SD", "stress", "day off"))) |>
+  mutate(v = if_else(is.na(lo), fmt(est, 1), ci(est, lo, hi, 1)), outcome = unname(OUTCOME_LAB[outcome]),
+               row = c(`within-person SD` = "Within-person standard deviation", stress = "Daily surveys with a stressful event against those without",
+                       `day off` = "Regular days off against regular work days")[anchor], People = big(n_pids)) |>
+  select(outcome, ` ` = row, Points = v, People) |>
+  (\(x) tt_grouped(x[, -1], x$outcome, width = c(.58, .26, .16), notes = "Points on the 0 to 100 scales, over the windows of the wellbeing model. The two differences are means of within-person differences across the participants who had daily surveys of both kinds, with 95% confidence intervals in brackets.") |>
+     style_tt(j = 2:3, align = "c"))()
+```
+
+What one point on the daily wellbeing items corresponds to
+:::
+
+## The activity categories
+
+Participants who chose Other typed what they were doing. On the included diary days these descriptions covered
+`r big(nrow(oth))` episodes from `r n_distinct(oth$pid)` participants, `r big(round(sum(oth$minutes) / 60))` hours or
+`r fmt(other_share, 1)`% of the recorded time. Every description was coded manually into one of the ten named
+categories before the nights, diary days, and windows were built, following the diary's definitions of its
+categories and these rules.
+Time in bed trying to sleep and time awake during the night count as Sleep. A phone call counts as Offline Leisure &
+Social Life, and a call or a chat online as Other Digital Media Use. Voluntary and civic activity counts as Work and
+Employment. A participant's own health care, such as a visit to a doctor, a dentist, a therapist, or a hospital, counts as
+Personal Care, as do an illness, an emotional state, such as crying or a panic attack, and resting, whereas
+relaxing counts as leisure. Help given to a friend counts as social life and help given to family as Household and
+Family Care. A description that names a game counts as Video Gaming. @tbla-other gives the time that each category
+received. Two episodes were not assigned, one whose description named no activity and one withheld because of its
+content, and their `r sum(oth_all$minutes[is.na(oth_all$category)])` minutes count as unaccounted time. Whether a
+diary day was of good quality was decided in the release on the categories as recorded, and was not recomputed.
+
+::: {#tbla-other}
+```{r}
+#| label: appx-other
+oth |> filter(!is.na(category)) |>
+  summarise(Episodes = n(), Participants = n_distinct(pid), h = sum(minutes) / 60, .by = category) |>
+  arrange(desc(h)) |>
+  transmute(`Category assigned` = category, Episodes = big(Episodes), Participants, Hours = big(round(h)), `% of the hours` = fmt(h / sum(h) * 100, 0)) |>
+  tt_plain(width = c(.4, .14, .16, .14, .16), notes = "Episodes that participants recorded as Other on the included diary days, by the category that their description was assigned to.") |>
+  style_tt(j = 2:5, align = "c")
+```
+
+Time recorded as Other, by the category it was assigned to
+:::
+
+## The windows
+
+For every daily survey with a survey on the previous day and a diary for both diary days that its window spans, the
+24 hours before the survey were cut from the participant's timeline, and the minutes of each activity were closed to
+1,440 with the tolerance of the diary days (at most 90 minutes unaccounted for and 60 minutes over-accounted).
+Consecutive surveys lay a mean of `r fmt(mean(wd$gap_h), 1)` hours apart (SD `r fmt(sd(wd$gap_h), 1)`, interquartile
+range `r fmt(quantile(wd$gap_h, .25), 1)` to `r fmt(quantile(wd$gap_h, .75), 1)`). The night of a window is the sleep
+period with the largest share of it, after sleep episodes no more than 10 minutes apart were joined, which rejoins the
+nights that the 04:00 boundary splits. The `r n_no_night` windows without a sleep period of three hours or more were
+not used. The hours up to 04:00, a median of `r fmt(h_first, 1)` of the 24, come from the diary completed right after
+the daily survey, and the rest from the next day's diary.
+
+## Absent activities and the presence and amount of a part
+
+The `r big(n_win)` windows showed `r n_patterns` different combinations of present parts, and `r n_all_parts` windows
+held all 10. Play was absent from `r fmt(absent[["play"]], 0)`% of windows. Only sleep was present in every window,
+and personal care in all but `r fmt(absent[["personal_care"]], 1)`%. Some absences belong to the person
+(`r fmt(never_work, 0)`% of participants recorded no work in any window) and the rest to the day. When an activity
+happened, its median duration was `r med_min("work")` minutes for work, `r med_min("offline_leisure")` for offline
+leisure, and `r med_min("exercise")` for exercise, well above the diary's 10-minute resolution, so a zero is an absence
+rather than an amount too small to record. Because the present parts always fill the 1,440 minutes, the ratio of two
+present parts means the same whichever others are present. For every combination of present parts the model is
+therefore an ordinary compositional model of those parts [@aitchisonStatisticalAnalysisCompositional1986], with a
+coefficient for the presence of each part that can be absent.
+
+# Appendix B: Analyses
+
+## RQ1: the activities that give way to play
+
+Play enters in two terms: whether the day held any play, relative to the person's share of such days, and, on days
+with play, the hours of play relative to the person's mean on such days. For each of the nine other activities, a
+linear mixed model of its minutes on these terms, their person-level counterparts, the weekend, and the study day gives
+the minutes it gives up on a day with play against a day without. The minutes of each activity that does not happen
+every day are split exactly into a presence part, the person's usual duration of the activity on the days it happens
+and zero otherwise, and an amount part, the remainder. The same model fitted to each part gives the minutes lost
+because the activity was left out and because it was cut short, which add up to the total. Within each type of day
+(@tblb-daytype), the type came from that day's survey and the person's rates and means were computed within that type.
+
+For each window whose night began after the window did, the start, the end, and the length of the night were related
+to the hours of play in the window before sleep began, within persons, with the type of the following day, the
+weekend, and the study day, in linear mixed models with a person-specific slope for play. A second set of models let
+the association differ between nights before a regular work day and before any other day (@tblb-nights).
+
+::: {#tblb-daytype}
+```{r}
+#| label: appx-daytype
+bind_rows(pt$acct |> mutate(kind = "all days"), ptd) |> filter(contrast == "play day vs no-play day") |>
+  mutate(est = ci(est, lo, hi, 1), Activity = unname(LAB_PARTS[activity]),
+         kind = unname(c(`all days` = "All days", `work day` = "Regular work days", `day without work` = "Days without work")[kind])) |>
+  select(Activity, activity, kind, est) |> pivot_wider(names_from = kind, values_from = est) |>
+  arrange(activity != "gaming", match(activity, (pt$acct |> filter(contrast == "play day vs no-play day") |> arrange(est))$activity)) |> select(-activity) |>
+  tt_plain(width = c(.31, .23, .23, .23), notes = paste0("Minutes of each activity on a day with play against the same person's day without, with 95% confidence intervals in brackets; the first row is the additional minutes of play, and negative values are minutes given up. The last two columns come from the same linear mixed models fitted separately on the days that the participant described in that day's survey as a regular work day (", big(ptk("work", "work day")$n_days), " days, ", ptk("work", "work day")$n_pids, " participants) and as a day without work: a regular day off, a weekend, a holiday or a vacation day (", big(ptk("work", "day without work")$n_days), " days, ", ptk("work", "day without work")$n_pids, " participants).")) |>
+  style_tt(j = 2:4, align = "c")
+```
+
+What gives way to play on all days and within each type of day, in minutes
+:::
+
+::: {#tblb-nights}
+```{r}
+#| label: appx-nights
+nights |> mutate(est = ci(est, lo, hi, 1)) |> select(term, outcome, est) |> pivot_wider(names_from = outcome, values_from = est) |>
+  transmute(`Per hour of play before the night` = c(`per hour of play` = "All nights", `before a work day` = "Nights before a work day",
+                                                     `before a day without work` = "Nights before a day without work", difference = "Difference between the two")[term],
+            `Sleep began` = onset, `Sleep ended` = wake, `Length of the night` = length) |>
+  tt_plain(width = c(.4, .2, .2, .2), notes = paste0("Minutes, with 95% confidence intervals in brackets, from linear mixed models of ", big(nrow(nd)), " nights of ", n_distinct(nd$pid), " participants, within persons, with a person-specific slope for play. Positive values are later for the two moments and longer for the length. The split by the next day comes from a model in which play interacts with whether the next day was a regular work day.")) |>
+  style_tt(j = 2:4, align = "c")
+```
+
+The night after play, within persons
+:::
+
+## The wellbeing model
+
+For each of the 10 parts the model holds whether the part was present in the window and, if it was, its amount, both
+as departures from what is usual for the person: presence from the person's own share of windows with the part, and
+the amount from the person's own average amount when the part is present. These terms compare a person's windows with
+one another, and the person's usual values are in the model as well, so that differences between people are kept
+apart from differences between one person's days [@leBayesianMultilevelCompositional2025]. Eight parts have a presence
+term, and sleep and personal care have an amount only. The amount coefficients sum to zero over the parts, so only
+exchanges between parts can be estimated.
+
+The model also contains the previous day's wellbeing measure (the person's average and the window's departure from
+it), whether the window began and whether it ended on a weekend, the study day, the clock time of the daily survey,
+and how far the interval between the two surveys was from 24 hours. Two terms let the presence of play count
+differently in windows with work. One multiplies the presence of play by the presence of work, both as departures from
+the person's usual and centred on the person's mean, and the other multiplies the presence of play by the person's
+share of windows with work. Each participant has their own level of wellbeing and their own coefficients for the
+presence and the amount of play and for the amount of sleep. These and the terms for work are the only places where
+the model treats play differently from the other activities. The coefficients that compare people are not interpreted.
+
+The model is Gaussian with normal(0, 10) priors on the coefficients and brms defaults otherwise, fitted with four
+chains of 8,000 iterations, 2,000 of them warm-up, thinned by three (8,000 retained draws). R-hat below 1.01 and bulk
+and tail effective sample sizes above 400 were required (@tblb-diagnostics). Whether the log-ratio describes how the
+amount of an activity relates to wellbeing [@tomovaComparisonMethodsAnalysing2025] was checked with the
+residuals against the amount of each part (@figb-shape). The previous day's
+measure, taken at about the start of the window, holds the mood that the person brought into it
+[@leAssociationsDailyComposition2025; @leDailyProspectiveAssociations2026], but causes that arise inside the window
+are not covered by the design [@rohrerTheseAreNot2021a].
+
+::: {#tblb-diagnostics}
+```{r}
+#| label: appx-diagnostics
+FIT_LAB <- c(affect = "Affect", lifesat = "Life satisfaction", affect_stress = "Affect, with the stress item",
+             lifesat_stress = "Life satisfaction, with the stress item", affect_near24 = "Affect, surveys 22 to 26 hours apart",
+             lifesat_near24 = "Life satisfaction, surveys 22 to 26 hours apart",
+             affect_added = "Affect, with the added terms", lifesat_added = "Life satisfaction, with the added terms")
+FIT_LAB <- c(FIT_LAB, unlist(lapply(c("affect", "lifesat"), \(f) setNames(paste0(FIT_LAB[[f]], ", zeros set to ", ZR_C, if_else(ZR_C == 1, " minute", " minutes")), paste0(f, "_zero_", ZR_C)))))
+bind_rows(diagn, diagz |> mutate(fit = paste0(fit, "_zero_", c_min)), diagx |> mutate(fit = paste0(fit, "_added"))) |>
+  transmute(Fit = unname(FIT_LAB[fit]), Windows = big(n), People = big(n_pids), `Largest R-hat` = fmt(max_rhat, 3),
+            `Smallest bulk ESS` = big(round(min_bulk)), `Smallest tail ESS` = big(round(min_tail)), Divergences = as.character(divergent)) |>
+  tt_plain(width = c(.34, .11, .1, .11, .12, .12, .1), notes = "ESS: effective sample size, the smallest across all population-level and residual parameters. Four chains and 8,000 retained draws per fit. The rows with zeros set to a constant are the comparison models of Appendix C, and the last two rows the refits with the added terms.") |>
+  style_tt(j = 2:7, align = "c")
+```
+
+Convergence of the fits
+:::
+
+::: {#figb-shape}
+```{r}
+#| label: appx-shape
+#| fig-alt: !expr alt_shape
+#| fig-height: 5.4
+#| fig-width: 7.5
+fig_shape(shape)
+```
+
+The shape check: mean residual of the two fits of the model, with one standard error either side, by tenths of the amount of each part, over the windows in which the part is present. A model that describes how the amount of a part relates to wellbeing leaves no trend across the tenths.
+:::
+
+## The contrasts
+
+An activity is *cut short* when a number of minutes move from it into play, in a window that holds play and in which
+the activity keeps at least one 10-minute slot (@tblb-contrasts). It is *left
+out* when, in a window that holds it, it does not happen and its minutes go to another part that the window already
+holds, so that an edit changes the presence of one activity only. For RQ2 the receiving part is play. For RQ3, two
+left-out contrasts that remove the same activity from the same windows, one giving its minutes to play and one to
+another activity, are compared on the windows that hold the activity and both replacements (@figb-matrix). The
+presence term of the removed activity changes alike in both, so the comparison is free of whatever else distinguishes
+a day without that activity, and under the additive form of the model it rests on the amount coefficients alone
+(Appendix C relaxes this form). For every contrast, the expected difference between the edited and the recorded window
+is averaged within each person over the windows in which the edit is possible, and then over people with equal
+weight, using the coefficients for the average participant. In a log-ratio model the consequence of a reallocation
+depends on the composition it starts from [@dumuidCompositionalIsotemporalSubstitution2019;
+@tomovaComparisonMethodsAnalysing2025], which is why the contrasts are averaged over the recorded windows rather than
+evaluated at one mean composition. A contrast is shown when at least `r MIN_SHOWN` participants contribute to it.
+
+::: {#tblb-contrasts}
+```{r}
+#| label: appx-contrasts
+ct <- bind_rows(
+  main(cuts) |> filter(moved == 30) |> mutate(g = 1, group = "Cut short: 30 minutes move into play from"),
+  main(lefts) |> filter(into == "play") |> mutate(g = 2, group = "Left out: play takes the time of")) |>
+  mutate(est = ci(est, lo, hi)) |> select(g, group, activity, People = n_pids, Windows = n_windows, fit, est) |>
+  pivot_wider(names_from = fit, values_from = est) |> arrange(g, match(activity, ACT_ORDER))
+ct |> transmute(` ` = unname(LAB_PARTS[activity]), People = big(People), Windows = big(Windows), Affect = affect, `Life satisfaction` = lifesat) |>
+  tt_grouped(ct$group, width = c(.36, .1, .12, .21, .21), notes = paste0("Posterior means with 95% credible intervals in brackets; points on the 0 to 100 scales. People and windows are those in which the edit is possible. In the lower part the whole activity moves into play, a mean of ", round(min(main(lefts)$minutes[main(lefts)$into == "play"])), " to ", round(max(main(lefts)$minutes[main(lefts)$into == "play"])), " minutes depending on the activity.")) |>
+  style_tt(j = 2:3, align = "r") |> style_tt(j = 4:5, align = "c")
+```
+
+The contrasts of the second research question for both wellbeing measures
+:::
+
+::: {#tblb-left}
+```{r}
+#| label: appx-left
+lt <- shown(main(lefts)) |> filter(activity %in% c("offline_leisure", "exercise")) |>
+  mutate(est = ci(est, lo, hi), group = paste(unname(LAB_PARTS[activity]), "left out, the time going to")) |>
+  select(activity, group, into, People = n_pids, fit, est) |> pivot_wider(names_from = fit, values_from = est) |>
+  arrange(match(activity, c("offline_leisure", "exercise")), match(into, c("play", ACT_ORDER)))
+lt |> transmute(` ` = unname(LAB_PARTS[into]), People = big(People), Affect = affect, `Life satisfaction` = lifesat) |>
+  tt_grouped(lt$group, width = c(.4, .12, .24, .24), notes = paste0("Posterior means with 95% credible intervals in brackets; points on the 0 to 100 scales. Each row is averaged over the windows that hold both the activity left out and the activity that receives its time, so the rows rest on different windows; Figure 5 and Figure B2 compare replacements on the same windows. Rows with fewer than ", MIN_SHOWN, " participants are not shown.")) |>
+  style_tt(j = 2, align = "r") |> style_tt(j = 3:4, align = "c")
+```
+
+Offline leisure and social time and exercise left out, by the activity that takes the time
+:::
+
+::: {#figb-matrix}
+```{r}
+#| label: appx-matrix
+#| fig-alt: !expr alt_matrix
+#| fig-height: 4.4
+#| fig-width: 7.5
+fig_replacement_matrix(repl)
+```
+
+Every replacement comparison of the third research question: for each activity left out (rows), expected wellbeing when play took its time minus expected wellbeing when the activity in the column took it, in the same windows (posterior means, in points on the 0 to 100 scales). Blue cells mean higher wellbeing with play as the replacement. A dot marks a 95% credible interval that excludes zero, and cells that fewer than 50 participants could contribute to are empty.
+:::
+
+# Appendix C: Robustness checks
+
+## The stress item and surveys about 24 hours apart
+
+Each daily survey asked whether anything stressful had happened in the last 24 hours, the period of the window. A
+stressful event can be an effect of how the time was spent as well as a cause, so the item is not in the model, and the
+model was refitted with it added. The model was also refitted on the daily surveys completed 22 to 26 hours after the
+previous one, for which the window and the interval between the surveys nearly coincide (@tblc-checks). With the
+stress item, the intervals that newly included zero were those for personal care cut short and for play against
+personal care as the replacement, all for life satisfaction (personal care cut short:
+`r cri(cutc("personal_care", "lifesat_stress"))`). That contrast kept `r fmt(kept("personal_care", "lifesat") * 100, 0)`%
+of its size, and the contrasts for other digital media and work between `r fmt(min(kept_odw) * 100, 0)`% and
+`r fmt(max(kept_odw) * 100, 0)`%. Compared within persons, as the mean difference between a participant's windows with
+and without a stressful event among the `r smn("play")$n_pids` participants who had both, play was shorter in the
+windows with such an event (`r cin(smn("play"), 0, " minutes")`) and less likely to happen at all
+(`r fmt(smn("play, present")$est * 100, 0)` percentage points, `r civ(list(lo = smn("play, present")$lo * 100, hi = smn("play, present")$hi * 100), 0)`), and travel was longer
+(`r cin(smn("travel"), 0, " minutes")`). No other activity differed reliably, personal care included
+(`r cin(smn("personal_care"), 0, " minutes")`).
+
+Among the `r big(dg("affect_near24")$n)` surveys 22 to 26 hours apart, nine of the ten results that changed were for
+life satisfaction. Thirty minutes moved from sleep into play were associated with higher life satisfaction
+(`r cri(cutc("sleep", "lifesat_near24"))`), play was a better replacement than sleep for every activity left out except
+other digital media (with offline leisure left out: `r cri(rpl("offline_leisure", "sleep", "lifesat_near24"))`),
+exercise left out was associated with lower life satisfaction (`r cri(lft("exercise", f = "lifesat_near24"))`), and the
+interval for work left out included zero (`r cri(lft("work", f = "lifesat_near24"))`). For affect, with travel left
+out, affect was higher when play took its time than when sleep did (`r cri(rpl("travel", "sleep", "affect_near24"))`).
+
+## Sensitivity to an unmeasured cause
+
+The sensitivity analysis [@cinelliMakingSenseSensitivity2020] uses the fixed-effects counterpart of the model, in
+which the wellbeing measure and every term are departures from the person's own mean. The robustness value of a
+coefficient is the share of the remaining within-person variance that an unmeasured cause, equally strong on the term
+and on the wellbeing measure, would have to explain in both to bring the estimate, or its 95% interval, to zero
+(@tblc-sens). The interval version treats a person's windows as independent. For the association of offline leisure
+being present with affect, this share was `r fmt(sn("Pw_offline_leisure")$rv * 100, 1)`%, whereas the stress item
+explained `r fmt(bmk("Pw_offline_leisure", "stress")$r2_y * 100, 1)`% of that variance in affect and `r fmt(bmk("Pw_offline_leisure", "stress")$r2_d * 100, 2)`% in whether offline leisure happened.
+The stress item and the type of day are informal benchmarks, which the authors of the method warn against reading as
+limits on what an unmeasured cause could do.
+
+## The reverse direction
+
+The minutes and the presence of each part in the 24 hours after a daily survey were regressed, within persons, on the
+wellbeing measured in that survey, with the same part's time in the current window, the weekend, and the study day
+(@tblc-reverse). Such an association shows either that wellbeing shapes what people do next or that a common cause
+lasts from one day to the next, and the check cannot tell these apart [@shiSelectiveReviewNegative2020]. A daily
+survey with affect 10 points above the person's usual was followed by `r fmt(rvs("play")$est, 1)` more minutes of play
+(95% CI `r iv(rvs("play")$lo, rvs("play")$hi, 1)`) and by a `r fmt(rvs("exercise", q = "presence")$est * 100, 1)`
+percentage point higher chance of exercise (95% CI
+`r iv(rvs("exercise", q = "presence")$lo * 100, rvs("exercise", q = "presence")$hi * 100, 1)`). Higher life
+satisfaction was followed by `r fmt(rvs("offline_leisure", "lifesat")$est, 1)` more minutes of offline leisure and
+social time (95% CI `r iv(rvs("offline_leisure", "lifesat")$lo, rvs("offline_leisure", "lifesat")$hi, 1)`), whereas
+higher affect was not (`r cin(rvs("offline_leisure"))`).
+
+## Zeros replaced by a constant
+
+The conventional compositional model of time use replaces every zero by a constant
+[@dumuidCompositionalDataAnalysis2021]. We used multiplicative replacement, which keeps each window at 24 hours and
+the ratios among the present parts unchanged [@martin-fernandezDealingZerosMissing2003], and entered the log-ratio
+coordinates of the whole window within and between persons [@leBayesianMultilevelCompositional2025]. Because the
+results of a replacement should be checked against the value chosen [@martin-fernandezDealingZerosMissing2003], we
+used three constants: one minute; 6.5 minutes, 65% of the diary's 10-minute resolution and the conventional value
+[@martin-fernandezDealingZerosMissing2003; @palarea-albaladejoZCompositionsPackageMultivariate2015]; and 30 minutes.
+In every other respect the comparison model was fitted like the wellbeing model, except that it has no counterpart for
+the person-specific coefficient of the presence of play or for the two terms for play in windows with work, because in
+it presence and amount are one number. All six fits converged (@tblb-diagnostics). The contrasts were made by the same
+edits, with an activity that is left out set to the constant (@tblc-zeros), and the out-of-sample fit was compared by
+approximate leave-one-out cross-validation [@vehtariPracticalBayesianModel2017].
+
+The conventional model predicted the daily measures as well as the wellbeing model. The difference in expected log
+predictive density favoured it for every constant and both measures, by `r fmt(min(looz$elpd_diff), 1)` to
+`r fmt(max(looz$elpd_diff), 1)`, and in no case by more than two standard errors. No contrast excluded zero in opposite
+directions in the two models, other digital media and work cut short were associated with higher wellbeing for every
+constant, and offline leisure left out with lower affect. The contrasts of the conventional model depended on the
+constant. For affect, exercise left out for play was associated with a difference of
+`r cri(zrc("left", "exercise", "1 min"))` with zeros set to one minute and of `r cri(zrc("left", "exercise", "30 min"))`
+with 30 minutes. Its intervals were also narrower, in `r n_narrower` of `r 3 * nrow(zr_s)` comparisons, so that `r sum(rowSums(zr_dif) > 0)` of the `r nrow(zr_s)` contrasts excluded zero in one model and not in the other for at least one constant, and `r sum(rowSums(zr_dif) == 3)` for all three. Cutting exercise short for play was associated with lower affect with zeros set to 6.5
+minutes (`r cri(zrc("cut", "exercise", "6.5 min"))`), and cutting offline leisure short with zeros set to 30 minutes
+(`r cri(zrc("cut", "offline_leisure", "30 min"))`). The intervals of the wellbeing model included zero and were wide
+enough to hold these estimates (exercise: `r cri(zrc("cut", "exercise", "wellbeing model"))`; offline leisure:
+`r cri(zrc("cut", "offline_leisure", "wellbeing model"))`). Leaving out other digital media was associated with higher
+affect and life satisfaction for every constant (affect, with 6.5 minutes: `r cri(zrc("left", "other_digital", "6.5 min"))`)
+and not in the wellbeing model (`r cri(zrc("left", "other_digital", "wellbeing model"))`). With zeros replaced, one
+coefficient for each activity carries both the step between its absence and its presence and the difference between
+more and less of it, and for a rarely present activity the constant sets the size of that step, because its logarithm
+varies within persons almost only between the windows with and without it. The result that no activity cut short for
+play was associated with lower wellbeing therefore depends on estimating presence and amount apart, a choice that the
+out-of-sample fit neither favours nor rejects.
+
+## The additive form relaxed
+
+The wellbeing model is additive in its presence terms. The left-out contrast for an activity therefore differs between
+two replacements only through the amount coefficients, and the replacement comparisons of RQ3 would look alike even if
+the absence of an activity mattered more when play filled the time [@tomovaComparisonMethodsAnalysing2025]. To relax
+this form, the presence of each of the seven activities that can be absent was multiplied by the presence and by the
+amount of play, each as a departure from the person's usual and centred on the person's mean, and these
+`r length(AX_TERMS)` products were added to the model (the product with the presence of work is already in it). The refits
+used the same priors, person-specific coefficients, and sampler settings, and both converged (@tblb-diagnostics). The
+contrasts were made by the same edits, with the products computed anew in each edited window (@tblc-additive), and
+the fits were compared by approximate leave-one-out cross-validation, whose approximation was unreliable for at most
+`r max(loox$k_high, looz$k_high)` of the `r big(n_win)` windows in any fit.
+
+The added terms did not improve the out-of-sample fit (difference in expected log predictive density, affect:
+`r elpd()`; life satisfaction: `r elpd("lifesat")`). No activity cut short for play was associated with lower
+wellbeing, and offline leisure left out for play remained negative (affect: `r cri(adc("left", "offline_leisure"))`;
+life satisfaction: `r cri(adc("left", "offline_leisure", f = "lifesat"))`), as did exercise left out for affect
+(`r cri(adc("left", "exercise"))`). The higher life satisfaction after 24 hours without work was no longer found
+(`r cri(adc("left", "work", f = "lifesat"))`). With offline leisure left out, play no longer differed reliably from
+any other replacement, including other digital media (affect: `r cri(adc("replacement", "offline_leisure", "other_digital"))`; life satisfaction: `r cri(adc("replacement", "offline_leisure", "other_digital", "lifesat"))`)
+and work (affect: `r cri(adc("replacement", "offline_leisure", "work"))`; life satisfaction: `r cri(adc("replacement", "offline_leisure", "work", "lifesat"))`).
+Across all `r sum(addi$kind == "replacement")` comparisons, `r sum(addi$kind == "replacement" & addi$lo > 0)` intervals lay above zero, against `r sum(shown(main(repl))$lo > 0)` in the model, and one below (work left out, with play and not travel taking its
+time, for life satisfaction). With that exception, the data do not show play to be a worse replacement than the
+alternatives in either fit, and whether it is a better one than other digital media or work depends on the form of the
+model.
+
+::: {#tblc-checks}
+```{r}
+#| label: appx-checks
+# the groups of rows in the tables of this appendix: the wellbeing measure and the kind of contrast
+KIND_LAB <- c(cut = "30 minutes move into play from", left = "left out, play takes the time of")
+repl_lab <- \(a) paste0(tolower(unname(LAB_PARTS[a])), " left out, play takes the time and not")
+chk <- bind_rows(
+  cuts |> filter(moved == 30) |> mutate(g = 1, what = KIND_LAB[["cut"]], row = activity),
+  lefts |> filter(into == "play") |> mutate(g = 2, what = KIND_LAB[["left"]], row = activity),
+  shown(repl) |> filter(activity == "offline_leisure", other %in% c("other_digital", "work", "personal_care", "sleep")) |>
+    mutate(g = 3, what = repl_lab(activity), row = other)) |>
+  mutate(outcome = unname(OUTCOME_LAB[sub("_.*", "", fit)]), group = paste0(outcome, ": ", what),
+         version = case_when(grepl("stress", fit) ~ "With the stress item", grepl("near24", fit) ~ "Surveys 22 to 26 hours apart", TRUE ~ "The model"),
+         est = ci(est, lo, hi)) |>
+  select(outcome, g, group, row, version, est) |> pivot_wider(names_from = version, values_from = est) |>
+  arrange(match(outcome, OUTCOME_LAB), g, match(row, ACT_ORDER))
+chk |> transmute(` ` = unname(LAB_PARTS[row]), `The model`, `With the stress item`, `Surveys 22 to 26 hours apart`) |>
+  tt_grouped(chk$group, width = c(.31, .23, .23, .23), notes = paste0("Posterior means with 95% credible intervals in brackets; points on the 0 to 100 scales. The model uses ", big(dg("affect")$n), " windows, the refit with the stress item ", big(dg("affect_stress")$n), ", and the refit on the surveys 22 to 26 hours apart ", big(dg("affect_near24")$n), ".")) |>
+  style_tt(j = 2:4, align = "c")
+```
+
+The contrasts in the model and in the two refits
+:::
+
+::: {#tblc-sens}
+```{r}
+#| label: appx-sens
+pc <- \(v, d = 1) paste0(fmt(v * 100, d), "%")
+stab <- sens |> tidyr::unnest(benchmarks) |> select(fit, term, est, rv, rv_alpha, benchmark, r2_y, r2_d) |>
+  pivot_wider(names_from = benchmark, values_from = c(r2_y, r2_d)) |>
+  mutate(group = paste0(unname(OUTCOME_LAB[fit]), ": the stress item explains ", pc(r2_y_stress), " and the type of day ", pc(r2_y_day_type),
+                        " of the remaining variance of the outcome")) |>
+  arrange(match(fit, WB_MAIN), match(sub("Pw_", "", term), c("play", ACT_ORDER)))
+stab |> transmute(`Presence of` = unname(LAB_PARTS[sub("Pw_", "", term)]),
+                  Estimate = fmt(est, 2), `To bring the estimate to zero` = pc(rv), `To bring its interval to zero` = pc(rv_alpha),
+                  `Stress item` = pc(r2_d_stress, 2), `Type of day` = pc(r2_d_day_type, 2)) |>
+  tt_grouped(stab$group, width = c(.26, .12, .17, .17, .14, .14), notes = "Fixed-effects counterpart of the wellbeing model; the estimate is the coefficient of the part being present, in points. Columns three and four give the share of the remaining within-person variance that an unmeasured cause, equally strong on the term and on the outcome, would have to explain in both to bring the estimate, or its 95% interval, to zero. The last two columns give the share of the remaining variance of the term that the stress item and the type of day explain.") |>
+  style_tt(j = 2:6, align = "c")
+```
+
+Sensitivity of the presence coefficients to an unmeasured cause
+:::
+
+::: {#tblc-reverse}
+```{r}
+#| label: appx-reverse
+rev |> mutate(est = if_else(quantity == "presence", ci(est * 100, lo * 100, hi * 100, 1), ci(est, lo, hi, 1)), col = paste(outcome, quantity)) |>
+  select(part, col, est) |> pivot_wider(names_from = col, values_from = est, values_fill = "") |> slice(match(c("play", ACT_ORDER), part)) |>
+  transmute(Part = unname(LAB_PARTS[part]), `affect minutes`, `affect presence`, `lifesat minutes`, `lifesat presence`) |>
+  setNames(c("Part of the next 24 hours", "Minutes", "Presence", "Minutes", "Presence")) |>
+  tt_plain(width = c(.28, .18, .18, .18, .18), notes = paste0("Change in each part of the 24 hours after a daily survey per 10 points of wellbeing above the person's usual, with 95% confidence intervals in brackets: minutes, and for the parts that are not always present the chance that the part is present, in percentage points. Linear mixed models on ", big(rvs("play")$n), " pairs of consecutive windows of ", rvs("play")$n_pids, " participants.")) |>
+  group_tt(j = list("Affect" = 2:3, "Life satisfaction" = 4:5)) |>
+  style_tt(j = 2:5, align = "c")
+```
+
+The reverse direction: wellbeing in a daily survey and the 24 hours after it
+:::
+
+::: {#tblc-zeros}
+```{r}
+#| label: appx-zeros
+ztab <- zr |> mutate(est = ci(est, lo, hi), group = paste0(unname(OUTCOME_LAB[fit]), ": ", unname(KIND_LAB[kind])),
+                     model = c(`wellbeing model` = "Wellbeing model", `1 min` = "1 minute", `6.5 min` = "6.5 minutes", `30 min` = "30 minutes")[model]) |>
+  select(fit, kind, group, activity, model, est) |> pivot_wider(names_from = model, values_from = est) |>
+  arrange(match(fit, WB_MAIN), kind, match(activity, ACT_ORDER))
+zfit <- \(f) paste(sprintf("%s (%s)", fmt(looz$elpd_diff[looz$fit == f], 1), fmt(looz$se_diff[looz$fit == f], 1)), collapse = ", ")
+stopifnot(identical(looz$model, rep(ZRM, 2)))
+# an interval stays on one line: the spaces inside a cell are non-breaking
+ztab |> transmute(` ` = unname(LAB_PARTS[activity]), across(c(`Wellbeing model`, `1 minute`, `6.5 minutes`, `30 minutes`), \(v) gsub(" ", "\u00a0", v))) |>
+  tt_grouped(ztab$group, width = c(.264, .184, .184, .184, .184), notes = paste0("Posterior means with 95% credible intervals in brackets; points on the 0 to 100 scales. In the last three columns every zero is set to the constant named in the column head, and the model is otherwise fitted like the wellbeing model; the contrasts are made by the same edits. Difference in expected log predictive density from the wellbeing model, with its standard error in parentheses, for constants of 1, 6.5, and 30 minutes: affect ", zfit("affect"), "; life satisfaction ", zfit("lifesat"), ". Positive values favour the model with zeros replaced.")) |>
+  group_tt(j = list(" " = 1, " " = 2, "Zeros replaced by" = 3:5)) |>
+  style_tt(j = 2:5, align = "c")
+```
+
+The contrasts of RQ2 in the wellbeing model and in the conventional compositional model with zeros replaced by a constant
+:::
+
+::: {#tblc-additive}
+```{r}
+#| label: appx-additive
+atab <- shown(addc) |> filter(kind != "replacement" | activity %in% c("offline_leisure", "exercise")) |>
+  mutate(est = ci(est, lo, hi), outcome = unname(OUTCOME_LAB[fit]), g = match(kind, c("cut", "left", "replacement")),
+         group = paste0(outcome, ": ", if_else(kind == "replacement", repl_lab(activity), unname(KIND_LAB[kind]))),
+         row = if_else(kind == "replacement", other, activity), model = c(additive = "Wellbeing model", interactions = "With the added terms")[model]) |>
+  select(outcome, g, activity, group, row, People = n_pids, model, est) |> pivot_wider(names_from = model, values_from = est) |>
+  arrange(match(outcome, OUTCOME_LAB), g, if_else(g == 3, match(activity, ACT_ORDER), 0L), match(row, ACT_ORDER))
+atab |> transmute(` ` = unname(LAB_PARTS[row]), People = big(People), `Wellbeing model`, `With the added terms`) |>
+  tt_grouped(atab$group, width = c(.36, .12, .26, .26), notes = paste0("Posterior means with 95% credible intervals in brackets; points on the 0 to 100 scales. The second column is the wellbeing model refitted with the presence of each activity that can be absent multiplied by the presence and by the amount of play (", length(AX_TERMS), " added terms; difference in expected log predictive density against the wellbeing model: affect ", fmt(lox()$elpd_diff, 1), ", SE ", fmt(lox()$se_diff, 1), "; life satisfaction ", fmt(lox("lifesat")$elpd_diff, 1), ", SE ", fmt(lox("lifesat")$se_diff, 1), "). The last groups compare play with another activity as the replacement of offline leisure and of exercise; contrasts that fewer than ", MIN_SHOWN, " participants can contribute to are not shown.")) |>
+  style_tt(j = 2, align = "r") |> style_tt(j = 3:4, align = "c")
+```
+
+The contrasts with the additive form of the model relaxed
+:::
+

@@ -1,0 +1,350 @@
+---
+title: "Preprocessing: the Open Play time-use diary and daily surveys"
+format:
+  html:
+    code-fold: true
+    toc: true
+    embed-resources: true
+execute:
+  echo: true
+  warning: false
+  message: false
+  freeze: false
+knitr:
+  opts_chunk:
+    results: hold
+params:
+  data_dir: "data/open-play/data/clean"
+  other_coding: "other-coding.csv"
+  out_dir: "output"
+---
+
+This document builds the analysis data for *What gives way to play?* from the Open Play time-use diary and daily surveys: the diary days, and the 24 hours before each wellbeing report. It reads `timeuse.csv.gz`, `survey_daily.csv.gz` and `survey_intake.csv.gz` from the `data_dir` parameter, and the raw daily survey export `survey_daily_raw.csv.gz` from the `raw/` folder next to it, because only the raw export still carries the platform wave label that keys the diary to its survey. Its first step gives every episode that participants recorded as "Other" one of the diary's ten named categories, from the description they typed (`other_coding`); every later step and every analysis of `index.qmd` follows from the coded diary. Everything is written to `out_dir`. The defaults expect Open Play v1.3.1 (commit 7e55b04) in `data/open-play`, where `make data` puts it; the commit and tag actually read are printed under Load. The printed checks are the validation record for this step. Functions and constants come from `R/helpers.R`.
+
+To run it on another release, set both parameters:
+
+```bash
+quarto render preprocessing.qmd -P data_dir:path/to/open-play/data/clean -P out_dir:output-other
+```
+
+The raw export is always read from beside `data_dir`, so the clean and raw files come from the same release.
+
+## Load
+
+`read_open_play()` reads the three clean files and the raw daily export. The commit and tag are read from the git repository that holds `data_dir`.
+
+```{r}
+#| label: setup
+source("R/helpers.R")
+dir.create(params$out_dir, showWarnings = FALSE, recursive = TRUE)
+```
+
+```{r}
+#| label: load
+raw <- read_open_play(params$data_dir)
+
+cat("data_dir:", params$data_dir, "| out_dir:", params$out_dir, "\n")
+cat("== upstream ==\n")
+cat("open-play commit:", system(paste("git -C", shQuote(params$data_dir), "rev-parse --short HEAD"), intern = TRUE),
+    "| tag:", system(paste("git -C", shQuote(params$data_dir), "describe --tags --abbrev=0"), intern = TRUE), "\n")
+```
+
+## The Other category
+
+The diary offered eleven categories, one of them "Other", and asked participants who chose it to type what they were doing. Each distinct description was coded into one of the ten named categories (`other-coding.csv`, one row per description), and `code_other()` gives every episode recorded as "Other" the category of its description. This is done first, so that the diary days, the sleep period and the 24 hours before each daily survey are all built from the coded diary, and the composition has ten parts. Two descriptions are not in the table. Their episodes are left out and their minutes count as time the diary does not account for. The release's quality flag was computed on the released categories and is used as released. The check prints how many episodes and hours were coded, the hours of each category as released and as coded, and how many diaries that the release flagged for a missing category now have it.
+
+```{r}
+#| label: other-coding
+coding   <- read_csv(params$other_coding, show_col_types = FALSE)
+released <- raw$timeuse
+coded    <- code_other(released, coding)
+raw$timeuse <- coded$timeuse
+other_coded <- coded$record
+stopifnot(!any(raw$timeuse$activity == "Other"), nrow(raw$timeuse) == nrow(released) - sum(is.na(other_coded$category)))
+
+hours_by <- \(t) t |> mutate(m = as.numeric(difftime(end_time, start_time, units = "mins"))) |> summarise(hours = sum(m) / 60, .by = activity)
+given <- !is.na(other_coded$category)
+cat("\n== the Other category ==\n")
+cat("coding table:", nrow(coding), "descriptions in", n_distinct(coding$category), "categories\n")
+cat("episodes recorded as Other:", nrow(other_coded), "from", n_distinct(other_coded$pid), "participants |",
+    round(sum(other_coded$minutes) / 60), "hours,", round(100 * sum(other_coded$minutes) / 60 / sum(hours_by(released)$hours), 2),
+    "% of diary time |", n_distinct(other_coded$description), "distinct descriptions\n")
+cat("given a category:", sum(given), "episodes (", round(sum(other_coded$minutes[given]) / 60), "hours ) | left out as unaccounted time:",
+    sum(!given), "episodes (", sum(other_coded$minutes[!given]), "minutes )\n")
+cat("\nhours by category, as released and as coded:\n")
+full_join(hours_by(released), hours_by(raw$timeuse), by = "activity", suffix = c("_released", "_coded")) |>
+  mutate(hours_coded = coalesce(hours_coded, 0), change = hours_coded - hours_released, pct = round(100 * change / hours_released, 2)) |>
+  arrange(desc(hours_released)) |> mutate(across(c(hours_released, hours_coded, change), round)) |> as.data.frame() |> print(row.names = FALSE)
+
+flagged <- distinct(released, pid, daily_wave, date, quality_flag) |> filter(quality_flag != "Good quality") |>
+  left_join(other_coded |> summarise(gets_sleep = any(category == "Sleep", na.rm = TRUE), gets_care = any(category == "Personal Care", na.rm = TRUE),
+                                     .by = c(pid, daily_wave, date)), by = c("pid", "daily_wave", "date")) |>
+  mutate(across(c(gets_sleep, gets_care), \(v) coalesce(v, FALSE)))
+cat("\ndiaries the release flagged as low quality:", nrow(flagged), "| of these, the coding supplies every category the flag names as missing:",
+    sum((flagged$quality_flag == "Low quality: no personal care" & flagged$gets_care) | (flagged$quality_flag == "Low quality: no sleep" & flagged$gets_sleep) |
+        (flagged$quality_flag == "Low quality: no sleep and no personal care" & flagged$gets_care & flagged$gets_sleep)), "(the flag is used as released)\n")
+```
+
+## The UK soft launch
+
+The diary participants based in the United Kingdom entered during a soft launch that tested the deployment before the US fieldwork began. As in the O-TUD tutorial, they are set aside throughout, by identifier: `uk_pilot_pids()` takes the diary participants whose intake country is the United Kingdom, and every table drops their rows. The check prints how many they are, their diary dates and rows, and the diary that remains.
+
+```{r}
+#| label: uk-pilot
+uk_pilot <- uk_pilot_pids(raw$timeuse, raw$intake)
+uk_diary <- filter(raw$timeuse, pid %in% uk_pilot)
+
+cat("\n== UK soft launch (set aside) ==\n")
+cat("participants:", length(uk_pilot), "| wave labels:", nrow(distinct(uk_diary, pid, daily_wave)),
+    "| episodes:", nrow(uk_diary), "\n")
+cat("their diary arrival dates:", format(sort(unique(uk_diary$date))), "\n")
+cat("their rows in the clean and raw daily surveys:", sum(raw$daily$pid %in% uk_pilot),
+    sum(raw$daily_raw$pid %in% uk_pilot), "\n")
+raw <- lapply(raw, \(t) filter(t, !pid %in% uk_pilot))
+cat("diary after the exclusion:", nrow(raw$timeuse), "episodes from", n_distinct(raw$timeuse$pid),
+    "participants\n")
+```
+
+## Episodes
+
+The diary app dated each episode from the device clock at the moment it was placed, which went wrong in two ways. When a diary covered the last day of a month, episodes after midnight got the wrong month (00:30 on 1 November was recorded as 1 October), so an episode that crossed midnight ended before it started. And a diary filled in after midnight was dated one day late, or split over two days if it was filled in across midnight. Open Play v1.3.1 corrects both in the released diary, marks the episodes it re-dated (`repaired_rollover`, `repaired_midnight`), and computes its quality flag on the corrected dates. The check prints how many episodes each correction moved and confirms that no episode ends before it starts.
+
+`prep_episodes()` computes each episode's duration in minutes, maps the activity labels to the ten parts of the composition, and drops episodes with an unmapped label. The diary's `date` is the UTC date on which a diary reached the server, not the day it describes. Where a wave label holds diaries that arrived on more than one date, only the episodes of the earliest arrival are kept, so the composition, the covered date and the timing features describe the same diary.
+
+```{r}
+#| label: episodes
+episodes <- prep_episodes(raw$timeuse)
+
+cat("\n== dates corrected in the release ==\n")
+cat("episodes given their month back:", sum(raw$timeuse$repaired_rollover),
+    "| moved back a day:", sum(raw$timeuse$repaired_midnight),
+    "in", nrow(distinct(filter(raw$timeuse, repaired_midnight), pid, daily_wave, date)), "diaries\n")
+cat("episodes with a non-positive duration:", sum(raw$timeuse$end_time <= raw$timeuse$start_time), "\n")
+
+cat("\n== episodes ==\n")
+cat("raw episode rows:", nrow(raw$timeuse), "| cleaned:", nrow(episodes),
+    "(dropped", nrow(raw$timeuse) - nrow(episodes), ") | diary pids:", n_distinct(episodes$pid), "\n")
+cat("waves holding diaries that arrived on more than one date (later arrivals dropped):",
+    nrow(distinct(raw$timeuse, pid, daily_wave, date) |> count(pid, daily_wave) |> filter(n > 1)), "\n")
+```
+
+## Diary days and covered date
+
+`prep_days()` sums episode minutes into one row per participant and diary wave with ten part columns. The diary window is [D 04:00, D+1 04:00] in local wall-clock time. When the first episode starts at 04:00 sharp, the covered date D is the date of that start (rule 1). Otherwise D is the date of the minute-weighted median episode midpoint minus four hours (rule 2), which ignores a stray early or late episode. `close_days()` then scales each day to 1,440 minutes; `total_raw` keeps the total before closure.
+
+```{r}
+#| label: days
+days <- prep_days(episodes) |> close_days()
+
+cat("\n== covered-date rules (diary days) ==\n")
+cat("first episode at 04:00 sharp:", round(mean(days$first_at_4) * 100, 1), "%\n")
+cat("rule agreement where first_at_4 (date_first == date_median):",
+    round(mean(days$date_first[days$first_at_4] == days$date_median[days$first_at_4]) * 100, 2), "%\n")
+cat("where NOT first_at_4, date_median - date_first distribution:\n")
+print(table(as.numeric(days$date_median - days$date_first)[!days$first_at_4]))
+
+cat("\n== diary day structure ==\n")
+cat("pid x wave rows:", nrow(days), "| day totals pre-closure: median", median(days$total_raw),
+    "| pct within 1435-1445:", round(mean(between(days$total_raw, 1435, 1445)) * 100, 1),
+    "| pct < 1350:", round(mean(days$total_raw < MIN_TOTAL) * 100, 1), "\n")
+dur <- episodes$dur_min
+cat("durations multiples of 10 min:", round(mean(dur %% 10 == 0) * 100, 1), "% | min", min(dur), "\n")
+```
+
+## Survey keys and local time
+
+Since Open Play v1.2.5 the clean daily survey no longer carries the platform wave label the diary is keyed on. `prep_survey()` takes it from the raw export (`original_wave`), matched to clean rows on participant and submission timestamp; rows whose raw record has no platform wave are dropped. Survey timestamps are stored in UTC while the diary is local wall clock, so each submission is converted to local time with the IANA zone of the participant's intake timezone before any day arithmetic. Zones rather than fixed offsets are used because the study ran across the US daylight-saving transitions of 3 November 2024 and 9 March 2025. Rows without an intake timezone get no local time. A submission's baseline day is its 04:00-adjusted local date. Need satisfaction and frustration are item means on 1 to 7 (items 1, 3, 5 and 2, 4, 6), and `prep_survey()` stops if any item falls outside that range.
+
+```{r}
+#| label: survey
+survey <- prep_survey(raw$daily, raw$daily_raw, raw$intake)
+
+cat("\n== survey keys (raw daily export) ==\n")
+cat("clean daily rows:", nrow(raw$daily), "| with platform wave key:", nrow(survey),
+    "| pids:", n_distinct(survey$pid), "\n")
+cat("recoded study wave differs from platform wave on",
+    round(mean(survey$wave != survey$original_wave) * 100, 1), "% of rows\n")
+cat("survey rows without timezone (no local time):", sum(is.na(survey$iana_tz)), "\n")
+dup_labels <- raw$daily_raw |> filter(!is.na(wave)) |> count(pid, wave) |> filter(n > 1)
+cat("raw participant-wave labels used by more than one survey row:", nrow(dup_labels),
+    "| rows beyond the first:", sum(dup_labels$n - 1), "\n")
+cat("submission local hour distribution (%):\n")
+print(round(prop.table(table(hour(survey$survey_local))) * 100, 1))
+```
+
+## Pairings
+
+Each diary day is linked to its own submission and to two outcome partners, defined by clock time relative to the covered window [D 04:00, D+1 04:00] in local wall-clock time.
+
+- The own submission is the survey whose `original_wave` equals the diary's platform wave label. It supplies the study day. Its baseline day must be D or D + 1; otherwise the pair is a counter-reset mispair and is dropped. One diary is kept per participant and covered date, the earliest coherent submission.
+- The same-day partner (`*_same`) is the survey whose baseline day equals D, so the survey falls inside the window.
+- The next-day partner (`*_next`) is the survey whose baseline day is D + 1, made after the window ends. With the diary's dates corrected it is almost always the diary's own submission, including submissions made after local midnight.
+
+The 24 hours before a daily survey (Report windows, below) run from the same-day partner to the next-day partner.
+
+```{r}
+#| label: link
+d_all <- link_diary_survey(days, survey)
+```
+
+### Own submission
+
+```{r}
+#| label: own-submission
+cat("\n== own submission (platform wave key) ==\n")
+cat("linked diary days, one per pid x covered date (all quality):", nrow(d_all),
+    "| dropped as duplicate covered dates:",
+    nrow(days) - nrow(distinct(days, pid, covered_date)), "diary rows shared a covered date\n")
+cat("covered_date - own baseline_day (0 = submitted after local midnight):\n")
+print(d_all |> count(link_gap) |> mutate(pct = round(n / sum(n) * 100, 2)))
+cat("own submission after local midnight:",
+    round(mean(hour(d_all$survey_local_own) < 4, na.rm = TRUE) * 100, 1), "%\n")
+```
+
+### Next-day partner
+
+```{r}
+#| label: next-day-partner
+cat("\n== next-day partner (baseline day = covered + 1) ==\n")
+cat("diary days with a next-day partner:", sum(!is.na(d_all$affect_next)), "\n")
+cat("report lag from window end, hours (local; target 10-24 h):\n")
+print(round(quantile(d_all$report_lag_next, c(0, .01, .05, .25, .5, .75, .95, .99, 1), na.rm = TRUE), 1))
+cat("share of next-day reports after the window end:",
+    round(mean(d_all$report_lag_next > 0, na.rm = TRUE) * 100, 2), "%\n")
+```
+
+### Same-day partner
+
+```{r}
+#| label: same-day-partner
+cat("\n== same-day partner (baseline day = covered; report inside the window) ==\n")
+cat("diary days with a same-day partner:", sum(!is.na(d_all$affect_same)),
+    "| inside window:", round(mean(d_all$report_lag_same[!is.na(d_all$affect_same)] < 0 &
+                                     d_all$report_lag_same[!is.na(d_all$affect_same)] >= -24) * 100, 1), "%\n")
+cat("same-day report lag from window end, hours (negative = inside):\n")
+print(round(quantile(d_all$report_lag_same, c(0, .01, .05, .25, .5, .75, .95, .99, 1), na.rm = TRUE), 1))
+cat("same-day report local hour distribution (%):\n")
+print(round(prop.table(table(hour(d_all$survey_local_same))) * 100, 1))
+```
+
+## Analysis set
+
+Days whose total before closure exceeds 1,500 minutes are excluded: most of them hold two diaries of the same day submitted under one wave label, so that their minutes count twice. The check prints how many such days hold two diaries that each start at 04:00 on the same 04:00 day, and one example.
+
+```{r}
+#| label: over-accounted
+cat("\n== over-accounted days (two diaries under one wave label) ==\n")
+ep_max <- episodes |> summarise(max_dur = max(dur_min), .by = c(pid, daily_wave))
+d_all <- d_all |> left_join(ep_max, by = c("pid", "daily_wave"))
+cat("linked days with an episode longer than 24 h:", sum(d_all$max_dur > DAY_MIN),
+    "| with total_raw > 1500:", sum(d_all$total_raw > 1500),
+    "| good-quality among them:", sum(d_all$good_quality & d_all$total_raw > 1500), "\n")
+two_diaries <- episodes |>
+  semi_join(filter(d_all, good_quality, total_raw > 1500), by = c("pid", "daily_wave")) |>
+  summarise(starts_at_4 = sum(hour(start_time) == 4 & minute(start_time) == 0),
+            days_04 = n_distinct(as_date(start_time - hours(4))), .by = c(pid, daily_wave))
+cat("good-quality days over 1,500 minutes holding two diaries of one day",
+    "(two episodes starting at 04:00, all on one 04:00 day):",
+    sum(two_diaries$starts_at_4 >= 2 & two_diaries$days_04 == 1), "of", nrow(two_diaries), "\n")
+cat("example over-accounted day:\n")
+ex <- d_all |> filter(total_raw > 1500) |> slice_head(n = 1)
+episodes |> filter(pid == ex$pid, daily_wave == ex$daily_wave) |> arrange(start_time) |>
+  select(part, start_time, end_time, dur_min) |> print(n = 8)
+```
+
+The analysis set keeps good-quality days (the upstream quality flag) with a pre-closure total of at most 1,500 minutes and at least one affect partner. The accounting of what gives way to play uses all of these days; the wellbeing model uses the report windows built from them below.
+
+```{r}
+#| label: analysis-set
+d <- d_all |> filter(good_quality, total_raw <= 1500,
+                     !is.na(affect_next) | !is.na(affect_same))
+
+cat("\n== analysis set ==\n")
+cat("good-quality days with any affect partner:", nrow(d), "| pids:", n_distinct(d$pid), "\n")
+cat("NEXT-DAY SET (affect_next non-missing):", sum(!is.na(d$affect_next)),
+    "| pids:", n_distinct(d$pid[!is.na(d$affect_next)]), "\n")
+cat("SAME-DAY SET (affect_same non-missing):", sum(!is.na(d$affect_same)),
+    "| pids:", n_distinct(d$pid[!is.na(d$affect_same)]), "\n")
+cat("both partners:", sum(!is.na(d$affect_next) & !is.na(d$affect_same)), "\n")
+cat("analysis days whose wave label has more than one raw survey row:",
+    nrow(semi_join(d, dup_labels, by = c("pid", "daily_wave" = "wave"))), "\n")
+cat("days per person (next-day set): median", median(table(d$pid[!is.na(d$affect_next)])),
+    "| IQR", paste(quantile(table(d$pid[!is.na(d$affect_next)]), c(.25, .75)), collapse = "-"), "\n")
+cat("qualified (intake): pids", sum(distinct(d, pid, qualified)$qualified %in% TRUE), "of", n_distinct(d$pid),
+    "| days not qualified:", sum(!(d$qualified %in% TRUE)), "\n")
+print(distinct(d, pid, panel_source) |> count(panel_source))
+```
+
+### Outcomes
+
+```{r}
+#| label: outcomes
+cat("\n== outcomes ==\n")
+for (v in c("affect_next", "affect_same", "life_sat_next", "life_sat_same")) {
+  cat(sprintf("%-14s mean %5.2f sd %5.2f missing %d\n", v, mean(d[[v]], na.rm = TRUE),
+              sd(d[[v]], na.rm = TRUE), sum(is.na(d[[v]]))))
+}
+cat("stressful event (next-day survey):\n"); print(table(d$had_stress_next, useNA = "ifany"))
+cat("day_type_same:\n"); print(table(d$day_type_same, useNA = "ifany"))
+cat("weekend_covered:", round(mean(d$weekend_covered) * 100, 1),
+    "% | weekend_report:", round(mean(d$weekend_report, na.rm = TRUE) * 100, 1), "%\n")
+cat("day_type_same x weekend_covered:\n"); print(table(d$day_type_same, d$weekend_covered))
+```
+
+## Zeros
+
+Most diary zeros are days on which the activity did not happen, not values below the diary's resolution of 10 minutes, and the analyses impute nothing for them. The check prints, for each part, the share of days without it.
+
+```{r}
+#| label: zeros
+cat("\n== zero prevalence (analysis set) ==\n")
+print(as.data.frame(zero_report(d)), digits = 3)
+```
+
+## Report windows
+
+The wellbeing model relates each report to the 24 hours before it. `report_windows()` takes every report that has the previous report and a diary on both diary days the window spans. `window_minutes()` cuts the 24 hours before the report from the participant's joined diary timeline, sums the minutes of each activity and closes them to 1,440, with the tolerance used for a diary day (at most 90 minutes unaccounted and 60 minutes over-accounted). Sleep episodes that touch are joined into one period, which rejoins the nights that the 04:00 boundary of the diary splits; the night of a window is the sleep period with the largest share of it, three hours or more. Play after waking from that night is play today, and all play before it is play in the evening. A window of a fixed 24 hours rests on reports being made about 24 hours apart, so the gap between a report and the previous one is printed first.
+
+```{r}
+#| label: windows
+win <- window_minutes(report_windows(d), episodes |> semi_join(d, by = c("pid", "daily_wave")))
+stopifnot(all(abs(rowSums(win[, PARTS]) - DAY_MIN) < 1e-6), !"other" %in% names(win), !"other" %in% names(d))
+q <- \(v, k = 1) paste0(round(median(v, na.rm = TRUE), k), " [", paste(round(quantile(v, c(.25, .75), na.rm = TRUE), k), collapse = ", "), "]")
+
+cat("\n== report windows ==\n")
+cat("windows:", nrow(win), "| pids:", n_distinct(win$pid), "| windows per person, median [IQR]:", q(as.numeric(table(win$pid)), 0), "\n")
+cat("minutes covered before closing: median", median(win$covered), "\n")
+g <- win$gap_h
+cat("hours between a report and the previous one: mean", round(mean(g), 2), "SD", round(sd(g), 2), "| median [IQR]", q(g),
+    "\n  within 1 hour of 24:", round(100 * mean(abs(g - 24) <= 1)), "% | within 2:", round(100 * mean(abs(g - 24) <= 2)),
+    "% | within 3:", round(100 * mean(abs(g - 24) <= 3)), "%\n")
+h <- hour(win$t_report) + minute(win$t_report) / 60
+cat("clock time of the report: median [IQR]", q(ifelse(h < 4, h + 24, h)), "\n")
+cat("stretches in hours, median [IQR]: evening", q(win$evening_h), "| night", q(win$night_h), "| today", q(win$today_h),
+    "\n  no night of three hours or more:", sum(is.na(win$night_on)), "windows | window starts during sleep:",
+    round(100 * mean(win$sleep_cut, na.rm = TRUE), 1), "%\n")
+cat("play: any in the window", round(100 * mean(win$gaming > 0), 1), "% | in the evening", round(100 * mean(win$play_evening > 0), 1),
+    "% | today", round(100 * mean(win$play_today > 0), 1), "% | share of play minutes that fall today:",
+    round(100 * sum(win$play_today) / sum(win$gaming), 1), "%\n")
+
+cat("\n== the window against the diary day it starts in (mean minutes; % with any) ==\n")
+base <- d |> semi_join(win |> transmute(pid, covered_date = base_date), by = c("pid", "covered_date"))
+tibble(activity = PARTS,
+       window_mean = sapply(PARTS, \(p) mean(win[[p]])), window_present = sapply(PARTS, \(p) mean(win[[p]] > 0) * 100),
+       diary_mean  = sapply(PARTS, \(p) mean(base[[p]])), diary_present  = sapply(PARTS, \(p) mean(base[[p]] > 0) * 100)) |>
+  arrange(desc(window_mean)) |> mutate(across(where(is.numeric), \(v) round(v, 1))) |> as.data.frame() |> print(row.names = FALSE)
+```
+
+## Save
+
+`d` holds the closed minutes of the included diary days with their daily surveys, `episodes` the cleaned diary episodes, `survey` the daily surveys, `win` one row per daily survey with the minutes of the 24 hours before it, and `other_coded` one row per episode recorded as Other with the category it received.
+
+```{r}
+#| label: save
+saveRDS(d, file.path(params$out_dir, "d.rds"))
+saveRDS(episodes, file.path(params$out_dir, "episodes.rds"))
+saveRDS(survey, file.path(params$out_dir, "survey.rds"))
+saveRDS(win, file.path(params$out_dir, "windows.rds"))
+saveRDS(other_coded, file.path(params$out_dir, "other_coded.rds"))
+cat("\nSaved to", params$out_dir, ": d.rds (", nrow(d), "rows ), episodes.rds, survey.rds, windows.rds (", nrow(win), "rows ), other_coded.rds\n")
+```
